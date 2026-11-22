@@ -105,7 +105,10 @@ Handoff.
 .
 ├── .github/
 │   ├── workflows/ci-cd.yml          # kiểm tra mọi PR; deploy Render khi push vào nhánh deploy
+│   ├── rulesets/protect-main.json   # ruleset chặn merge khi CI chưa đạt (import vào GitHub)
 │   └── pull_request_template.md
+├── scripts/
+│   └── setup_env.py                 # tạo .env từ .env.example (không ghi đè .env đã có)
 ├── database/
 │   └── migrations/                  # schema PostgreSQL, áp dụng theo thứ tự tên file
 ├── backend/
@@ -171,12 +174,12 @@ phát triển giao diện khi chưa có dữ liệu thật (xem [mục 13](#13-d
 Chạy API trên máy để có hot reload, PostgreSQL vẫn chạy trong Docker:
 
 ```powershell
+python scripts/setup_env.py          # tạo backend/.env từ .env.example nếu chưa có
 docker compose up -d db
 cd backend
 python -m venv .venv
 .venv\Scripts\Activate.ps1          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt
-copy .env.example .env               # macOS/Linux: cp .env.example .env
 python -m scripts.init_db
 python -m scripts.seed
 uvicorn main:app --reload
@@ -186,7 +189,7 @@ uvicorn main:app --reload
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `DATABASE_URL` | `postgresql+psycopg://anker:anker@localhost:5436/anker_si` | Chuỗi kết nối. URL dạng `postgresql://` hoặc `postgres://` (như Render cấp) được tự chuyển sang driver psycopg |
+| `DATABASE_URL` | `postgresql+psycopg://anker:anker@localhost:5436/anker_si` | Chuỗi kết nối. Dùng DB chung trên Supabase thì xem [mục 8](#môi-trường-database). URL dạng `postgresql://` hoặc `postgres://` được tự chuyển sang driver psycopg |
 | `CORS_ORIGINS` | `["http://localhost:5173","http://localhost:8501"]` | Danh sách origin của frontend, dạng JSON |
 | `DEFAULT_PREDICTION_SET_ID` | *(trống)* | Phiên bản AI dùng khi bảng `prediction_set` chưa có dòng active |
 | `DB_ECHO` | `false` | In câu SQL ra log |
@@ -198,9 +201,10 @@ uvicorn main:app --reload
 | Lệnh | Tác dụng |
 |---|---|
 | `python -m scripts.init_db` | Áp dụng các migration chưa chạy |
-| `python -m scripts.init_db --reset` | Xóa schema `public` rồi tạo lại. **Chỉ dùng ở máy dev** |
-| `python -m scripts.seed` | Nạp dữ liệu minh họa. Tự từ chối nếu DB đã có review thật |
-| `python -m scripts.seed --force` | Xóa dữ liệu nghiệp vụ hiện có rồi nạp lại |
+| `python -m scripts.init_db --reset` | Xóa schema `public` rồi tạo lại. Bị chặn với DB không phải local |
+| `python -m scripts.seed` | Nạp lại dữ liệu minh họa. Từ chối nếu DB đã có dữ liệu của R1–R3 |
+| `python -m scripts.seed --clear` | Chỉ xóa dữ liệu minh họa, giữ nguyên dữ liệu thật |
+| `python -m scripts.seed --force` | Xóa toàn bộ dữ liệu nghiệp vụ rồi nạp lại. Bị chặn với DB không phải local |
 | `uvicorn main:app --reload` | Chạy API |
 | `pytest` | Chạy test |
 | `ruff check . && ruff format --check .` | Kiểm tra lint và định dạng |
@@ -209,8 +213,8 @@ uvicorn main:app --reload
 
 | Chế độ | Lệnh | Phạm vi |
 |---|---|---|
-| SQLite in-memory | `pytest` | 19 test về API contract và quy tắc nghiệp vụ. Không cần Docker |
-| PostgreSQL | đặt `TEST_DATABASE_URL` rồi `pytest` | 19 test trên + 7 test ràng buộc chỉ PostgreSQL có (`UNIQUE NULLS NOT DISTINCT`, CHECK, cột generated, câu upsert của R1) |
+| SQLite in-memory | `pytest` | 26 test về API contract, quy tắc nghiệp vụ và an toàn dữ liệu seed. Không cần Docker |
+| PostgreSQL | đặt `TEST_DATABASE_URL` rồi `pytest` | 26 test trên + 7 test ràng buộc chỉ PostgreSQL có (`UNIQUE NULLS NOT DISTINCT`, CHECK, cột generated, câu upsert của R1) |
 
 Ở chế độ PostgreSQL, mỗi test xóa schema `public` và chạy lại toàn bộ migration. Vì vậy phải dùng **database riêng
 cho test**, không dùng `anker_si`:
@@ -287,6 +291,48 @@ Base URL: `/api/v1`. Mọi endpoint đều là `GET`. Tài liệu đầy đủ v
 
 Schema nằm trong `database/migrations/` và là **nguồn chuẩn duy nhất** cho tên bảng, tên cột. PostgreSQL 15 trở
 lên (môi trường dev và CI dùng bản 16).
+
+### Môi trường database
+
+| Môi trường | Ở đâu | Dùng cho |
+|---|---|---|
+| Local | PostgreSQL trong `docker-compose` (`localhost:5436`) | Mỗi người tự dev và thử nghiệm, xóa tạo lại thoải mái |
+| CI | PostgreSQL 16 trong GitHub Actions | Kiểm tra migration và test trên mỗi PR |
+| Dùng chung | **Supabase** (region Singapore) | Dữ liệu thật của cả nhóm: R1 ghi review, R2 ghi Gold, Render đọc để demo |
+
+**Kết nối tới Supabase.** Vào Supabase → **Connect** → chọn chuỗi **Session pooler** (cổng `5432`), dạng:
+
+```
+postgresql://postgres.<project-ref>:<password>@aws-<n>-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require
+```
+
+`aws-<n>` lấy đúng như trong mục Connect (ví dụ `aws-1`). Thêm `?sslmode=require` vào cuối để bắt buộc kết nối
+mã hóa.
+
+- Không dùng *Direct connection* (`db.<ref>.supabase.co`), vì kết nối này mặc định chỉ có IPv6 nên Render và
+  nhiều mạng không kết nối được.
+- Không dùng cổng `6543` (transaction mode), vì chế độ này không hỗ trợ prepared statement mà psycopg tự dùng.
+- Đặt chuỗi vào `backend/.env` (hoặc biến môi trường) và chia sẻ trong nhóm qua kênh riêng, không commit.
+  Mật khẩu có ký tự `@ : / ? #` thì phải URL-encode.
+- R2 kết nối bằng JDBC:
+  `jdbc:postgresql://aws-<n>-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require`,
+  với user `postgres.<project-ref>`. Khi ghi, để ít partition (1–4) vì gói Free giới hạn số kết nối đồng thời.
+
+**Trạng thái:** DB chung đã được khởi tạo bằng migration `001`–`003` (PostgreSQL 17) và hiện chưa có dữ liệu.
+Migration mới được áp dụng khi chạy `python -m scripts.init_db` với `backend/.env` trỏ tới Supabase. Container trên
+Render cũng tự chạy lệnh này mỗi lần khởi động.
+
+**Quy tắc với DB dùng chung:**
+
+- `init_db --reset` và `seed --force` bị chặn khi trỏ tới DB không phải local.
+- Có thể nạp dữ liệu minh họa (`python -m scripts.seed`) để demo giao diện khi chưa có dữ liệu thật. Lệnh này tự
+  từ chối nếu DB đã có dữ liệu của R1–R3. **Trước khi R1 bắt đầu ghi dữ liệu thật**, chạy
+  `python -m scripts.seed --clear` để xóa riêng dữ liệu minh họa.
+- Mọi bảng đều bật Row Level Security (migration `003`), nên Data API của Supabase không đọc hay ghi được dữ liệu
+  bằng anon key. Backend, pg-sink và Spark kết nối bằng user sở hữu bảng nên không bị ảnh hưởng. Bảng mới, kể cả
+  bảng tạm của Spark, cũng phải bật RLS.
+- Gói Free tự tạm dừng project sau khoảng một tuần không có hoạt động (dữ liệu vẫn giữ). Khi đó vào dashboard
+  Supabase bấm khôi phục.
 
 ```mermaid
 erDiagram
@@ -376,6 +422,7 @@ Cột `has_text` do database tự tính, không cần ghi. Các câu trên đã 
 - Ghi `data_as_of` và `run_id`, đồng thời thêm một dòng vào `pipeline_run` cho mỗi lần chạy.
 - Để chạy lại không đếm trùng: Spark ghi vào bảng tạm (`df.write.jdbc(..., mode="overwrite")`), sau đó trong
   một transaction `DELETE` các dòng cũ của `prediction_set` rồi `INSERT ... SELECT` từ bảng tạm.
+- Kết nối tới DB dùng chung: xem chuỗi JDBC ở [mục 8](#môi-trường-database).
 
 ### R3 — khai báo phiên bản AI và taxonomy
 
@@ -396,7 +443,8 @@ database bảo đảm.
 
 1. Tạo nhánh từ `main` theo mẫu `r<role>/<mã-việc>-<mô-tả>`, ví dụ `r4/w03-dashboard`, `r1/d04-pg-sink`.
 2. Commit theo mẫu `<loại>(<mã việc>): <mô tả>`, ví dụ `feat(W03): màn tổng quan`, `fix(D04): upsert revision`.
-3. Mở Pull Request vào `main`, điền đủ template. CI phải xanh trước khi merge.
+3. Mở Pull Request vào `main`, điền đủ template. Nút merge chỉ mở khi check `CI passed` đạt
+   ([mục 11](#chặn-merge-khi-ci-chưa-đạt)). Không push thẳng vào `main`.
 4. Cập nhật trạng thái và link PR ở sheet `01_Tien_do` của file Handoff.
 
 Quy tắc chung:
@@ -418,19 +466,53 @@ Workflow `.github/workflows/ci-cd.yml` chạy trên mọi Pull Request và mọi
 | `Backend · migration + test (PostgreSQL 16)` | Chạy migration và seed hai lần (kiểm tra không nhân bản dữ liệu), toàn bộ test trên PostgreSQL |
 | `Docker image · build + smoke test` | Build image giống Render, chạy với biến `PORT`, gọi thử các endpoint chính |
 | `Frontend · lint + test + build` | Tự bật khi có `frontend/package.json` |
+| `CI passed` | Chạy sau cùng; chỉ đạt khi **tất cả** job trên đều đạt. Đây là check duy nhất cần bắt buộc |
 
-Nên bật branch protection cho `main` để bắt buộc cả 4 check đạt trước khi merge.
+### Chặn merge khi CI chưa đạt
+
+Ruleset trong `.github/rulesets/protect-main.json` áp dụng cho `main` và `dev`. Nội dung ruleset:
+
+- mọi thay đổi phải đi qua Pull Request;
+- check `CI passed` phải đạt;
+- nhánh của PR phải cập nhật theo commit mới nhất của nhánh đích, để CI chạy trên đúng code sẽ được merge;
+- không cho force push hay xóa nhánh;
+- không ai được bỏ qua ruleset, kể cả admin.
+
+GitHub không tự đọc file này. Người có quyền admin của repo làm một lần như sau:
+
+1. Vào repository → **Settings → Rules → Rulesets**.
+2. Mở menu **New ruleset → Import a ruleset**, chọn file `.github/rulesets/protect-main.json`.
+3. Kiểm tra lại rồi bấm **Create**.
+
+Có thể tạo bằng API thay cho giao diện. Token cần quyền *Administration: write* trên repo:
+
+```bash
+curl -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -H "Authorization: Bearer <TOKEN>" \
+  https://api.github.com/repos/All-CO4033-261/anker-intelligence/rulesets \
+  -d @.github/rulesets/protect-main.json
+```
+
+Kiểm tra: mở một PR có test lỗi. Nút merge phải bị khóa với thông báo *Required status check "CI passed" is failing*.
+
+Lưu ý:
+
+- **Repo private của organization dùng gói Free sẽ không được áp dụng ruleset.** Muốn ruleset có hiệu lực thì
+  chuyển repo sang public, hoặc nâng organization lên gói có hỗ trợ (GitHub Team, hoặc gói qua GitHub Education).
+- Muốn bắt buộc có người review, đổi `required_approving_review_count` trong file JSON từ `0` thành `1`.
+- Khi thêm job mới vào workflow, thêm tên job vào `needs` của `CI passed`. Ruleset không cần sửa.
 
 ### Triển khai lên Render
 
-Khi push vào nhánh deploy (mặc định `main`) và cả 4 check đều đạt, job `Deploy to Render` gọi Deploy Hook. Render
+Khi push vào nhánh deploy (mặc định `main`) và `CI passed` đạt, job `Deploy to Render` gọi Deploy Hook. Render
 không tự deploy khi có commit mới; chỉ deploy khi CI đã đạt.
 
 | Thành phần trên Render | Cấu hình |
 |---|---|
-| PostgreSQL | Region Singapore. Gói Free hết hạn sau 30 ngày và không có backup |
-| Web Service (backend) | Runtime Docker · Dockerfile Path `backend/Dockerfile` · Docker Build Context `.` · Health Check Path `/api/v1/health` · **Auto-Deploy: Off** |
-| Biến môi trường | `DATABASE_URL` = Internal Database URL · `CORS_ORIGINS` = `["https://<frontend>.onrender.com"]` |
+| Database | Dùng Supabase ([mục 8](#môi-trường-database)), không tạo Postgres trên Render |
+| Web Service (backend) | Region Singapore · Runtime Docker · Dockerfile Path `backend/Dockerfile` · Docker Build Context `.` · Health Check Path `/api/v1/health` · **Auto-Deploy: Off** |
+| Biến môi trường | `DATABASE_URL` = chuỗi Session pooler của Supabase · `CORS_ORIGINS` = `["https://<frontend>.onrender.com"]` |
 | Static Site (frontend) | Root Directory `frontend` · Build `npm ci && npm run build` · Publish `dist` · Rewrite `/*` → `/index.html` |
 
 GitHub repository → **Settings → Secrets and variables → Actions**:

@@ -1,6 +1,8 @@
 # CI/CD cho Anker Seller Intelligence (dựa theo dadn-server/.github/workflows/ci-cd.yml)
 #
 # - Mỗi Pull Request vào main/dev: chạy toàn bộ check (lint, test SQLite, test PostgreSQL, build Docker, frontend).
+#   Job cuối "CI passed" chỉ xanh khi MỌI job đều đạt. Ruleset của repo bắt buộc check này trước khi merge
+#   (file .github/rulesets/protect-main.json, cách bật xem README mục 11).
 # - Push vào nhánh deploy (mặc định main): chạy lại check, đạt hết thì gọi Render Deploy Hook.
 #
 # Secrets cần tạo (Settings → Secrets and variables → Actions):
@@ -50,8 +52,8 @@ jobs:
 
       - name: Lint (ruff)
         run: |
-          ruff check .
-          ruff format --check .
+          ruff check --config ruff.toml . ../scripts
+          ruff format --check --config ruff.toml . ../scripts
 
       - name: Test (SQLite in-memory)
         run: pytest -q
@@ -204,9 +206,30 @@ jobs:
           VITE_API_BASE_URL: https://example.invalid/api/v1
         run: npm run build
 
+  # Check duy nhất cần đặt là "required" trong ruleset. Thêm job mới thì chỉ cần thêm vào `needs` ở đây,
+  # không phải sửa ruleset. Chạy cả khi job khác lỗi (always) để báo đỏ thay vì bị "skipped".
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [backend-test, backend-postgres, docker, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tất cả job phải đạt
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Kết quả các job: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "::error::Có job không đạt ($result). Sửa lỗi rồi push lại mới merge được."
+              exit 1
+            fi
+          done
+          echo "Tất cả job đều đạt."
+
   deploy:
     name: Deploy to Render
-    needs: [backend-test, backend-postgres, docker, frontend]
+    needs: [ci-passed]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', vars.DEPLOY_BRANCH || 'main')
     steps:
