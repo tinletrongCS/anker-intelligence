@@ -1,0 +1,44 @@
+{
+  "generated_at": "2026-11-22T19:26:31+07:00",
+  "machine": {
+    "os": "Windows 11",
+    "python": "3.12.10",
+    "cpu_model": "Intel64 Family 6 Model 165 Stepping 2, GenuineIntel",
+    "cpu_cores_logical": 12,
+    "total_ram_gb": 15.64
+  },
+  "jvm_startup_sec": 0.155,
+  "reproduce_command": "python data_engineering/src/e06_benchmark.py --scales 1000 3000",
+  "chart_saved": true,
+  "results": [
+    {
+      "dataset_label": "synthetic_benchmark",
+      "n_reviews": 1000,
+      "input_size_mb": 0.57,
+      "polars_sec": 0.067,
+      "polars_peak_ram_mb": 1135.58,
+      "spark_compute_sec": 16.26,
+      "spark_with_jvm_sec": 16.415,
+      "spark_peak_ram_mb": 1198.45,
+      "ram_measure_method": "psutil_process_tree_rss",
+      "faster_on_local": "Polars",
+      "parity_ok": true,
+      "parity_note": "EXACT_MATCH"
+    },
+    {
+      "dataset_label": "synthetic_benchmark",
+      "n_reviews": 3000,
+      "input_size_mb": 1.72,
+      "polars_sec": 0.108,
+      "polars_peak_ram_mb": 1200.69,
+      "spark_compute_sec": 15.991,
+      "spark_with_jvm_sec": 16.146,
+      "spark_peak_ram_mb": 1230.46,
+      "ram_measure_method": "psutil_process_tree_rss",
+      "faster_on_local": "Polars",
+      "parity_ok": true,
+      "parity_note": "EXACT_MATCH"
+    }
+  ],
+  "honest_conclusion": "- **Tính đúng đắn (Parity vs Oracle):** Khớp tuyệt đối 100% (EXACT_MATCH) trên mọi quy mô.\n- **Nhận xét tốc độ & tài nguyên trung thực:** Trên cấu hình máy đơn (single-node) với các quy mô thử nghiệm hiện tại, **Polars chạy nhanh hơn PySpark** (do Polars xử lý trực tiếp trên RAM bằng Rust không tốn chi phí khởi tạo JVM, shuffle và ghi/đọc 3 tầng Parquet Bronze/Silver/Gold ra đĩa như PySpark).\n- **Lý do kiến trúc vẫn dùng PySpark cho pipeline chính:** PySpark hỗ trợ đọc trực tiếp Kafka batch/streaming, chuẩn hóa Lakehouse (Bronze/Silver/Gold Parquet), ghi PostgreSQL qua JDBC và mở rộng ngang (scale-out) sang cụm nhiều máy khi dữ liệu vượt quá dung lượng RAM một máy — còn Polars đóng vai trò Oracle kiểm chuẩn siêu nhanh cho bài kiểm thử cục bộ."
+}

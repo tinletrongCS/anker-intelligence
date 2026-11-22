@@ -1,0 +1,3 @@
+dataset_label,n_reviews,input_size_mb,polars_sec,polars_peak_ram_mb,spark_compute_sec,spark_with_jvm_sec,spark_peak_ram_mb,ram_measure_method,faster_on_local,parity_ok,parity_note
+synthetic_benchmark,1000,0.57,0.067,1135.58,16.26,16.415,1198.45,psutil_process_tree_rss,Polars,true,EXACT_MATCH
+synthetic_benchmark,3000,1.72,0.108,1200.69,15.991,16.146,1230.46,psutil_process_tree_rss,Polars,true,EXACT_MATCH

@@ -1,0 +1,10 @@
+review_key,content_hash,category_id,product_key,rating,title,text,has_text,absa_status,window_start
+src:shop:rv_001,h_001_v1,product_line_a,src:shop:p_001,3,Product Line A,Good performance but gets too hot quickly.,true,ok,2026-11-16
+src:shop:rv_002,h_002_v2,product_line_a,src:shop:p_001,1,Product Line A,Updated: overheats after 2 days and drops power.,true,ok,2026-11-16
+src:shop:rv_003,h_003_v1,product_line_a,src:shop:p_001,5,Product Line A,   ,false,not_applicable,2026-11-16
+src:shop:rv_004,h_004_v1,product_line_a,src:shop:p_001,5,Product Line A,Fast delivery and solid packaging.,true,pending,2026-11-16
+src:shop:rv_005,h_005_v1,product_line_a,src:shop:p_001,2,Product Line A,Connector feels loose and slow.,true,model_error,2026-11-16
+src:shop:rv_006,h_006_v1,product_line_a,src:shop:p_001,5,Product Line A,Great item overall.,true,ok,2026-11-16
+src:shop:rv_007,h_007_v1,product_line_b,src:shop:p_002,4,Product Line B,"Clear audio, average battery, hurts ears after long use.",true,ok,2026-11-16
+src:shop:rv_008,h_008_v1,product_line_c,src:shop:p_003,4,Product Line C,,false,not_applicable,2026-11-16
+src:shop:rv_009,h_009_v1,product_line_a,src:shop:p_001,3,Product Line A,Slightly stiff material but acceptable.,true,invalid_output,2026-11-16

@@ -1,0 +1,59 @@
+2026-11-22 19:25:47,852 [INFO] === BẮT ĐẦU JOB E03: SPARK SQL GOLD KPI ===
+2026-11-22 19:25:47,853 [INFO] Silver reviews: C:\Users\Admin\Downloads\anker-intelligence\data_engineering\lakehouse\silver\reviews_current
+2026-11-22 19:25:47,853 [INFO] Silver aspects: C:\Users\Admin\Downloads\anker-intelligence\data_engineering\lakehouse\silver\absa_aspects_current
+2026-11-22 19:25:47,853 [INFO] Prediction set: ps_v1 | Mixed as negative: False
+2026-11-22 19:25:55,682 [INFO] data_as_of: 2026-11-19T10:05:10
+2026-11-22 19:25:55,684 [INFO] Row counts: {'gold_overview': 1, 'gold_base_counts': 3, 'gold_mart_aspect_window': 5, 'gold_category_aspect_matrix': 5, 'gold_product_issue_evidence': 3}
+2026-11-22 19:25:55,858 [INFO] 
+--- GOLD OVERVIEW ---
++-----------------+------------+-----------------+---------------+------------------+-------------+-----------+-------------------+
+|prediction_set_id|review_count|text_review_count|predicted_count|predicted_coverage|pending_count|error_count|         data_as_of|
++-----------------+------------+-----------------+---------------+------------------+-------------+-----------+-------------------+
+|            ps_v1|           9|                7|              4|0.5714285714285714|            1|          2|2026-11-19 10:05:10|
++-----------------+------------+-----------------+---------------+------------------+-------------+-----------+-------------------+
+
+2026-11-22 19:25:55,995 [INFO] 
+--- GOLD BASE COUNTS ---
++--------------+--------------+------------+-----------------+------------+-----------------+---------------+------------------+-------------------+
+|   category_id|   product_key|window_start|prediction_set_id|review_count|text_review_count|predicted_count|predicted_coverage|         data_as_of|
++--------------+--------------+------------+-----------------+------------+-----------------+---------------+------------------+-------------------+
+|product_line_a|src:shop:p_001|  2026-11-16|            ps_v1|           7|                6|              3|               0.5|2026-11-19 10:05:10|
+|product_line_b|src:shop:p_002|  2026-11-16|            ps_v1|           1|                1|              1|               1.0|2026-11-19 10:05:10|
+|product_line_c|src:shop:p_003|  2026-11-16|            ps_v1|           1|                0|              0|              NULL|2026-11-19 10:05:10|
++--------------+--------------+------------+-----------------+------------+-----------------+---------------+------------------+-------------------+
+
+2026-11-22 19:25:56,117 [INFO] 
+--- GOLD MART ASPECT WINDOW ---
++--------------+--------------+------------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------+--------------------+-------------------+
+|   category_id|   product_key|window_start|       aspect_id|prediction_set_id|review_count|text_review_count|predicted_count|predicted_coverage|mention_count|negative_count|negative_rate|complaint_prevalence|         data_as_of|
++--------------+--------------+------------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------+--------------------+-------------------+
+|product_line_a|src:shop:p_001|  2026-11-16|     performance|            ps_v1|           7|                6|              3|               0.5|            1|             0|          0.0|                 0.0|2026-11-19 10:05:10|
+|product_line_a|src:shop:p_001|  2026-11-16|thermal_behavior|            ps_v1|           7|                6|              3|               0.5|            2|             2|          1.0|  0.3333333333333333|2026-11-19 10:05:10|
+|product_line_b|src:shop:p_002|  2026-11-16|    battery_life|            ps_v1|           1|                1|              1|               1.0|            1|             0|          0.0|                 0.0|2026-11-19 10:05:10|
+|product_line_b|src:shop:p_002|  2026-11-16|         comfort|            ps_v1|           1|                1|              1|               1.0|            1|             1|          1.0|                 1.0|2026-11-19 10:05:10|
+|product_line_b|src:shop:p_002|  2026-11-16|   sound_quality|            ps_v1|           1|                1|              1|               1.0|            1|             0|          0.0|                 0.0|2026-11-19 10:05:10|
++--------------+--------------+------------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------+--------------------+-------------------+
+
+2026-11-22 19:25:56,242 [INFO] 
+--- GOLD CATEGORY ASPECT MATRIX ---
++--------------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------+--------------------+-------------------+
+|   category_id|       aspect_id|prediction_set_id|review_count|text_review_count|predicted_count|predicted_coverage|mention_count|negative_count|negative_rate|complaint_prevalence|         data_as_of|
++--------------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------+--------------------+-------------------+
+|product_line_a|     performance|            ps_v1|           7|                6|              3|               0.5|            1|             0|          0.0|                 0.0|2026-11-19 10:05:10|
+|product_line_a|thermal_behavior|            ps_v1|           7|                6|              3|               0.5|            2|             2|          1.0|  0.3333333333333333|2026-11-19 10:05:10|
+|product_line_b|    battery_life|            ps_v1|           1|                1|              1|               1.0|            1|             0|          0.0|                 0.0|2026-11-19 10:05:10|
+|product_line_b|         comfort|            ps_v1|           1|                1|              1|               1.0|            1|             1|          1.0|                 1.0|2026-11-19 10:05:10|
+|product_line_b|   sound_quality|            ps_v1|           1|                1|              1|               1.0|            1|             0|          0.0|                 0.0|2026-11-19 10:05:10|
++--------------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------+--------------------+-------------------+
+
+2026-11-22 19:25:56,382 [INFO] 
+--- GOLD PRODUCT ISSUE EVIDENCE (WITH TEXT) ---
++--------------+--------------+------------+----------------+---------+-------------+---------------+------+--------------+----------------------------------------+-------------------------+-----------------+-------------------+
+|   category_id|   product_key|window_start|       aspect_id|sentiment|evidence_text|     review_key|rating|         title|                                    text|        review_created_at|prediction_set_id|         data_as_of|
++--------------+--------------+------------+----------------+---------+-------------+---------------+------+--------------+----------------------------------------+-------------------------+-----------------+-------------------+
+|product_line_a|src:shop:p_001|  2026-11-16|thermal_behavior| negative|      too hot|src:shop:rv_001|     3|Product Line A|Good performance but gets too hot qui...|2026-11-16T08:00:00+07:00|            ps_v1|2026-11-19 10:05:10|
+|product_line_a|src:shop:p_001|  2026-11-16|thermal_behavior| negative|    overheats|src:shop:rv_002|     1|Product Line A|Updated: overheats after 2 days and d...|2026-11-17T10:00:00+07:00|            ps_v1|2026-11-19 10:05:10|
+|product_line_b|src:shop:p_002|  2026-11-16|         comfort| negative|   hurts ears|src:shop:rv_007|     4|Product Line B|Clear audio, average battery, hurts e...|                     NULL|            ps_v1|2026-11-19 10:05:10|
++--------------+--------------+------------+----------------+---------+-------------+---------------+------+--------------+----------------------------------------+-------------------------+-----------------+-------------------+
+
+2026-11-22 19:25:56,385 [INFO] === HOÀN TẤT JOB E03 (Artifacts tại C:\Users\Admin\Downloads\anker-intelligence\data_engineering\outputs\e03_gold_kpi) ===

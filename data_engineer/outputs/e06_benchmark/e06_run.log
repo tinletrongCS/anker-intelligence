@@ -1,0 +1,9 @@
+2026-11-22 19:25:58,182 [INFO] === BẮT ĐẦU JOB E06: BENCHMARK PYSPARK VS POLARS ===
+2026-11-22 19:25:58,183 [INFO] Machine info: {'os': 'Windows 11', 'python': '3.12.10', 'cpu_model': 'Intel64 Family 6 Model 165 Stepping 2, GenuineIntel', 'cpu_cores_logical': 12, 'total_ram_gb': 15.64}
+2026-11-22 19:25:58,183 [INFO] Scales (synthetic_benchmark): [1000, 3000]
+2026-11-22 19:25:58,338 [INFO] Spark JVM startup time: 0.155s
+2026-11-22 19:25:58,339 [INFO] --- Đang benchmark quy mô synthetic: 1,000 reviews ---
+2026-11-22 19:26:14,837 [INFO] Scale=1,000 (0.57 MB) | Polars=0.067s (1135.6 MB) | Spark=16.260s (1198.4 MB) | Parity=EXACT_MATCH
+2026-11-22 19:26:14,841 [INFO] --- Đang benchmark quy mô synthetic: 3,000 reviews ---
+2026-11-22 19:26:31,141 [INFO] Scale=3,000 (1.72 MB) | Polars=0.108s (1200.7 MB) | Spark=15.991s (1230.5 MB) | Parity=EXACT_MATCH
+2026-11-22 19:26:31,875 [INFO] === HOÀN TẤT JOB E06 (Report tại C:\Users\Admin\Downloads\anker-intelligence\data_engineering\outputs\e06_benchmark\e06_benchmark_report.md) ===

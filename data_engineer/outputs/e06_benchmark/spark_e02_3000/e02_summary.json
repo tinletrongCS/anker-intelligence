@@ -1,0 +1,33 @@
+{
+  "generated_at": "2026-11-22T19:26:23+07:00",
+  "source_type": "file",
+  "prediction_set_id": "ps_v1",
+  "snapshot_as_of": null,
+  "counts": {
+    "bronze_reviews": 3000,
+    "bronze_results": 2400,
+    "silver_reviews_current": 3000,
+    "silver_reviews_distinct_key": 3000,
+    "silver_predictions_current": 2400,
+    "silver_aspects_current": 2250
+  },
+  "status_breakdown": {
+    "ok": 2250,
+    "model_error": 150,
+    "not_applicable": 300,
+    "pending": 300
+  },
+  "category_breakdown": {
+    "cable": 750,
+    "earphones": 750,
+    "power_bank": 750,
+    "charger": 750
+  },
+  "paths": {
+    "bronze_reviews": "C:\\Users\\Admin\\Downloads\\anker-intelligence\\data_engineering\\lakehouse\\bronze\\reviews",
+    "bronze_results": "C:\\Users\\Admin\\Downloads\\anker-intelligence\\data_engineering\\lakehouse\\bronze\\absa_results",
+    "silver_reviews": "C:\\Users\\Admin\\Downloads\\anker-intelligence\\data_engineering\\lakehouse\\silver\\reviews_current",
+    "silver_predictions": "C:\\Users\\Admin\\Downloads\\anker-intelligence\\data_engineering\\lakehouse\\silver\\absa_predictions_current",
+    "silver_aspects": "C:\\Users\\Admin\\Downloads\\anker-intelligence\\data_engineering\\lakehouse\\silver\\absa_aspects_current"
+  }
+}

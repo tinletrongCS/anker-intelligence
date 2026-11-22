@@ -1,0 +1,4 @@
+category_id,product_key,window_start,prediction_set_id,review_count,text_review_count,predicted_count,predicted_coverage,data_as_of
+product_line_a,src:shop:p_001,2026-11-16,ps_v1,7,6,3,0.5,2026-11-19T03:05:10.000000000
+product_line_b,src:shop:p_002,2026-11-16,ps_v1,1,1,1,1.0,2026-11-19T03:05:10.000000000
+product_line_c,src:shop:p_003,2026-11-16,ps_v1,1,0,0,,2026-11-19T03:05:10.000000000

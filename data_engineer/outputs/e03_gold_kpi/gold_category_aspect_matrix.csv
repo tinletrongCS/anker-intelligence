@@ -1,0 +1,6 @@
+category_id,aspect_id,prediction_set_id,review_count,text_review_count,predicted_count,predicted_coverage,mention_count,negative_count,negative_rate,complaint_prevalence,data_as_of
+product_line_a,performance,ps_v1,7,6,3,0.5,1,0,0.0,0.0,2026-11-19T03:05:10.000000000
+product_line_a,thermal_behavior,ps_v1,7,6,3,0.5,2,2,1.0,0.3333333333333333,2026-11-19T03:05:10.000000000
+product_line_b,battery_life,ps_v1,1,1,1,1.0,1,0,0.0,0.0,2026-11-19T03:05:10.000000000
+product_line_b,comfort,ps_v1,1,1,1,1.0,1,1,1.0,1.0,2026-11-19T03:05:10.000000000
+product_line_b,sound_quality,ps_v1,1,1,1,1.0,1,0,0.0,0.0,2026-11-19T03:05:10.000000000

@@ -1,0 +1,24 @@
+2026-11-22 19:25:57,039 [INFO] === BẮT ĐẦU JOB E05: COMPLAINT MONITOR ===
+2026-11-22 19:25:58,131 [INFO] Row count: 5 | Active alerts (notable_increase): 0
+2026-11-22 19:25:58,131 [INFO] Status breakdown: {'insufficient_sample': 5}
+2026-11-22 19:25:58,131 [INFO] 
+--- SAMPLE COMPLAINT MONITOR ---
+shape: (5, 8)
+┌─────────────┬─────────────┬─────────────┬───────────┬─────────────┬─────────────┬────────────┬────────────┐
+│ product_key ┆ window_star ┆ aspect_id   ┆ support_n ┆ negative_co ┆ current_rat ┆ baseline_r ┆ alert_stat │
+│ ---         ┆ t           ┆ ---         ┆ ---       ┆ unt         ┆ e           ┆ ate        ┆ us         │
+│ str         ┆ ---         ┆ str         ┆ i64       ┆ ---         ┆ ---         ┆ ---        ┆ ---        │
+│             ┆ str         ┆             ┆           ┆ i64         ┆ f64         ┆ null       ┆ str        │
+╞═════════════╪═════════════╪═════════════╪═══════════╪═════════════╪═════════════╪════════════╪════════════╡
+│ src:shop:p_ ┆ 2026-11-16  ┆ performance ┆ 6         ┆ 0           ┆ 0.0         ┆ null       ┆ insufficie │
+│ 001         ┆             ┆             ┆           ┆             ┆             ┆            ┆ nt_sample  │
+│ src:shop:p_ ┆ 2026-11-16  ┆ thermal_beh ┆ 6         ┆ 2           ┆ 0.333333    ┆ null       ┆ insufficie │
+│ 001         ┆             ┆ avior       ┆           ┆             ┆             ┆            ┆ nt_sample  │
+│ src:shop:p_ ┆ 2026-11-16  ┆ battery_lif ┆ 1         ┆ 0           ┆ 0.0         ┆ null       ┆ insufficie │
+│ 002         ┆             ┆ e           ┆           ┆             ┆             ┆            ┆ nt_sample  │
+│ src:shop:p_ ┆ 2026-11-16  ┆ comfort     ┆ 1         ┆ 1           ┆ 1.0         ┆ null       ┆ insufficie │
+│ 002         ┆             ┆             ┆           ┆             ┆             ┆            ┆ nt_sample  │
+│ src:shop:p_ ┆ 2026-11-16  ┆ sound_quali ┆ 1         ┆ 0           ┆ 0.0         ┆ null       ┆ insufficie │
+│ 002         ┆             ┆ ty          ┆           ┆             ┆             ┆            ┆ nt_sample  │
+└─────────────┴─────────────┴─────────────┴───────────┴─────────────┴─────────────┴────────────┴────────────┘
+2026-11-22 19:25:58,134 [INFO] === HOÀN TẤT JOB E05 (Artifacts tại C:\Users\Admin\Downloads\anker-intelligence\data_engineering\outputs\e05_complaint_monitor) ===

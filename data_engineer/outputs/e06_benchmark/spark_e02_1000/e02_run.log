@@ -1,0 +1,33 @@
+2026-11-22 19:25:58,521 [INFO] === BẮT ĐẦU JOB E02: BRONZE -> SILVER PARQUET ===
+2026-11-22 19:25:58,521 [INFO] Source type   : file
+2026-11-22 19:25:58,521 [INFO] Reviews input : C:\Users\Admin\Downloads\anker-intelligence\data_engineering\outputs\e06_benchmark\tmp_data\synthetic_reviews_1000.jsonl
+2026-11-22 19:25:58,521 [INFO] Results input : C:\Users\Admin\Downloads\anker-intelligence\data_engineering\outputs\e06_benchmark\tmp_data\synthetic_results_1000.jsonl
+2026-11-22 19:25:58,521 [INFO] Prediction set: ps_v1 | Snapshot cutoff: NONE (full)
+2026-11-22 19:26:07,787 [INFO] Bronze reviews: 1000 -> Silver unique reviews: 1000
+2026-11-22 19:26:07,788 [INFO] Bronze results: 800 -> Silver current predictions: 800 | Silver aspects: 750
+2026-11-22 19:26:07,788 [INFO] Status breakdown  : {'ok': 750, 'model_error': 50, 'not_applicable': 100, 'pending': 100}
+2026-11-22 19:26:07,789 [INFO] Category breakdown: {'cable': 250, 'earphones': 250, 'power_bank': 250, 'charger': 250}
+2026-11-22 19:26:07,790 [INFO] Silver schema:
+root
+ |-- review_key: string (nullable = true)
+ |-- content_hash: string (nullable = true)
+ |-- event_id: string (nullable = true)
+ |-- category_id: string (nullable = true)
+ |-- product_key: string (nullable = true)
+ |-- title: string (nullable = true)
+ |-- text: string (nullable = true)
+ |-- clean_text: string (nullable = true)
+ |-- has_text: boolean (nullable = true)
+ |-- rating: integer (nullable = true)
+ |-- review_created_at: string (nullable = true)
+ |-- fetched_at: string (nullable = true)
+ |-- created_ts: timestamp (nullable = true)
+ |-- fetched_ts: timestamp (nullable = true)
+ |-- effective_ts: timestamp (nullable = true)
+ |-- window_start: string (nullable = true)
+ |-- ingest_mode: string (nullable = true)
+ |-- prediction_set_id: string (nullable = true)
+ |-- absa_status: string (nullable = true)
+ |-- predicted_at: string (nullable = true)
+
+2026-11-22 19:26:07,790 [INFO] === HOÀN TẤT JOB E02 (Summary tại C:\Users\Admin\Downloads\anker-intelligence\data_engineering\outputs\e06_benchmark\spark_e02_1000\e02_summary.json) ===

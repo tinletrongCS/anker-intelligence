@@ -1,0 +1,8 @@
+# Lakehouse & Benchmark artifacts
+lakehouse/
+reports/benchmarks/*.jsonl
+reports/benchmarks/*.parquet
+__pycache__/
+.pytest_cache/
+*.pyc
+.env

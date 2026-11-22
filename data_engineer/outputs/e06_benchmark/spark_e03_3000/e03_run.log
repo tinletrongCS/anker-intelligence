@@ -1,0 +1,120 @@
+2026-11-22 19:26:24,125 [INFO] === BẮT ĐẦU JOB E03: SPARK SQL GOLD KPI ===
+2026-11-22 19:26:24,125 [INFO] Silver reviews: C:\Users\Admin\Downloads\anker-intelligence\data_engineering\lakehouse\silver\reviews_current
+2026-11-22 19:26:24,125 [INFO] Silver aspects: C:\Users\Admin\Downloads\anker-intelligence\data_engineering\lakehouse\silver\absa_aspects_current
+2026-11-22 19:26:24,125 [INFO] Prediction set: ps_v1 | Mixed as negative: False
+2026-11-22 19:26:30,700 [INFO] data_as_of: 2026-11-23T10:05:10
+2026-11-22 19:26:30,700 [INFO] Row counts: {'gold_overview': 1, 'gold_base_counts': 100, 'gold_mart_aspect_window': 225, 'gold_category_aspect_matrix': 12, 'gold_product_issue_evidence': 543}
+2026-11-22 19:26:30,784 [INFO] 
+--- GOLD OVERVIEW ---
++-----------------+------------+-----------------+---------------+------------------+-------------+-----------+-------------------+
+|prediction_set_id|review_count|text_review_count|predicted_count|predicted_coverage|pending_count|error_count|         data_as_of|
++-----------------+------------+-----------------+---------------+------------------+-------------+-----------+-------------------+
+|            ps_v1|        3000|             2700|           2250|0.8333333333333334|          300|        150|2026-11-23 10:05:10|
++-----------------+------------+-----------------+---------------+------------------+-------------+-----------+-------------------+
+
+2026-11-22 19:26:30,860 [INFO] 
+--- GOLD BASE COUNTS ---
++-----------+-------------------------+------------+-----------------+------------+-----------------+---------------+------------------+-------------------+
+|category_id|              product_key|window_start|prediction_set_id|review_count|text_review_count|predicted_count|predicted_coverage|         data_as_of|
++-----------+-------------------------+------------+-----------------+------------+-----------------+---------------+------------------+-------------------+
+|      cable|synthetic:anker:cable_p00|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p01|  2026-11-09|            ps_v1|          30|               30|              0|               0.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p02|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p03|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p04|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p05|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p06|  2026-11-09|            ps_v1|          30|               30|              0|               0.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p07|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p08|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p09|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p10|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p11|  2026-11-09|            ps_v1|          30|               30|              0|               0.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p12|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p13|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p14|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p15|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p16|  2026-11-09|            ps_v1|          30|               30|              0|               0.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p17|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p18|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p19|  2026-11-09|            ps_v1|          30|               30|             30|               1.0|2026-11-23 10:05:10|
++-----------+-------------------------+------------+-----------------+------------+-----------------+---------------+------------------+-------------------+
+only showing top 20 rows
+2026-11-22 19:26:30,936 [INFO] 
+--- GOLD MART ASPECT WINDOW ---
++-----------+-------------------------+------------+--------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------------+--------------------+-------------------+
+|category_id|              product_key|window_start|     aspect_id|prediction_set_id|review_count|text_review_count|predicted_count|predicted_coverage|mention_count|negative_count|      negative_rate|complaint_prevalence|         data_as_of|
++-----------+-------------------------+------------+--------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------------+--------------------+-------------------+
+|      cable|synthetic:anker:cable_p00|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|            8|             1|              0.125| 0.03333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p00|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|           11|             3| 0.2727272727272727|                 0.1|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p00|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|           11|             1|0.09090909090909091| 0.03333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p02|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|           10|             0|                0.0|                 0.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p02|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|           11|             1|0.09090909090909091| 0.03333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p02|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|            9|             2| 0.2222222222222222| 0.06666666666666667|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p03|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|           12|             4| 0.3333333333333333| 0.13333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p03|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|            9|             3| 0.3333333333333333|                 0.1|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p03|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|            9|             2| 0.2222222222222222| 0.06666666666666667|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p04|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|           12|             0|                0.0|                 0.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p04|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|            7|             4| 0.5714285714285714| 0.13333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p04|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|           11|             4|0.36363636363636365| 0.13333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p05|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|           10|             2|                0.2| 0.06666666666666667|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p05|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|           12|             3|               0.25|                 0.1|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p05|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|            8|             2|               0.25| 0.06666666666666667|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p07|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|           10|             5|                0.5| 0.16666666666666666|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p07|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|            8|             4|                0.5| 0.13333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p07|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|           12|             2|0.16666666666666666| 0.06666666666666667|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p08|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|            8|             2|               0.25| 0.06666666666666667|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p08|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|           11|             3| 0.2727272727272727|                 0.1|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p08|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|           11|             3| 0.2727272727272727|                 0.1|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p09|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|           10|             3|                0.3|                 0.1|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p09|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|           11|             4|0.36363636363636365| 0.13333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p09|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|            9|             0|                0.0|                 0.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p10|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|           13|             3|0.23076923076923078|                 0.1|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p10|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|            7|             2| 0.2857142857142857| 0.06666666666666667|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p10|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|           10|             1|                0.1| 0.03333333333333333|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p12|  2026-11-09|charging_speed|            ps_v1|          30|               30|             30|               1.0|            5|             0|                0.0|                 0.0|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p12|  2026-11-09|    durability|            ps_v1|          30|               30|             30|               1.0|           10|             3|                0.3|                 0.1|2026-11-23 10:05:10|
+|      cable|synthetic:anker:cable_p12|  2026-11-09|        length|            ps_v1|          30|               30|             30|               1.0|           15|             1|0.06666666666666667| 0.03333333333333333|2026-11-23 10:05:10|
++-----------+-------------------------+------------+--------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------------+--------------------+-------------------+
+only showing top 30 rows
+2026-11-22 19:26:31,024 [INFO] 
+--- GOLD CATEGORY ASPECT MATRIX ---
++-----------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------------+--------------------+-------------------+
+|category_id|       aspect_id|prediction_set_id|review_count|text_review_count|predicted_count|predicted_coverage|mention_count|negative_count|      negative_rate|complaint_prevalence|         data_as_of|
++-----------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------------+--------------------+-------------------+
+|      cable|  charging_speed|            ps_v1|         750|              750|            600|               0.8|          191|            41|0.21465968586387435| 0.05466666666666667|2026-11-23 10:05:10|
+|      cable|      durability|            ps_v1|         750|              750|            600|               0.8|          201|            54|0.26865671641791045|               0.072|2026-11-23 10:05:10|
+|      cable|          length|            ps_v1|         750|              750|            600|               0.8|          208|            51|0.24519230769230768|               0.068|2026-11-23 10:05:10|
+|    charger|   build_quality|            ps_v1|         750|              600|            600|               1.0|          204|            40|0.19607843137254902| 0.06666666666666667|2026-11-23 10:05:10|
+|    charger|  charging_speed|            ps_v1|         750|              600|            600|               1.0|          203|            51| 0.2512315270935961|               0.085|2026-11-23 10:05:10|
+|    charger|thermal_behavior|            ps_v1|         750|              600|            600|               1.0|          193|            43|0.22279792746113988| 0.07166666666666667|2026-11-23 10:05:10|
+|  earphones|    battery_life|            ps_v1|         750|              750|            600|               0.8|          218|            51|0.23394495412844038|               0.068|2026-11-23 10:05:10|
+|  earphones|         comfort|            ps_v1|         750|              750|            600|               0.8|          201|            47|0.23383084577114427| 0.06266666666666666|2026-11-23 10:05:10|
+|  earphones|   sound_quality|            ps_v1|         750|              750|            600|               0.8|          181|            53|  0.292817679558011| 0.07066666666666667|2026-11-23 10:05:10|
+| power_bank|battery_capacity|            ps_v1|         750|              600|            450|              0.75|          154|            40| 0.2597402597402597| 0.06666666666666667|2026-11-23 10:05:10|
+| power_bank|     portability|            ps_v1|         750|              600|            450|              0.75|          142|            39| 0.2746478873239437|               0.065|2026-11-23 10:05:10|
+| power_bank|thermal_behavior|            ps_v1|         750|              600|            450|              0.75|          154|            33|0.21428571428571427|               0.055|2026-11-23 10:05:10|
++-----------+----------------+-----------------+------------+-----------------+---------------+------------------+-------------+--------------+-------------------+--------------------+-------------------+
+
+2026-11-22 19:26:31,093 [INFO] 
+--- GOLD PRODUCT ISSUE EVIDENCE (WITH TEXT) ---
++-----------+-----------------------------+------------+-------------+---------+-------------+--------------------------+------+---------------------+----------------------------------------+-------------------------+-----------------+-------------------+
+|category_id|                  product_key|window_start|    aspect_id|sentiment|evidence_text|                review_key|rating|                title|                                    text|        review_created_at|prediction_set_id|         data_as_of|
++-----------+-----------------------------+------------+-------------+---------+-------------+--------------------------+------+---------------------+----------------------------------------+-------------------------+-----------------+-------------------+
+|  earphones|synthetic:anker:earphones_p00|  2026-11-23| battery_life| negative|    Synthetic|synthetic:anker:rv_0001975|     1|Synthetic title #1975|Synthetic benchmark review #1975 abou...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p00|  2026-11-23|      comfort| negative|    Synthetic|synthetic:anker:rv_0000275|     1| Synthetic title #275|Synthetic benchmark review #275 about...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p00|  2026-11-23|      comfort| negative|    Synthetic|synthetic:anker:rv_0001275|     1|Synthetic title #1275|Synthetic benchmark review #1275 abou...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p00|  2026-11-23|      comfort| negative|    Synthetic|synthetic:anker:rv_0000075|     1|  Synthetic title #75|Synthetic benchmark review #75 about ...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p00|  2026-11-23|sound_quality| negative|    Synthetic|synthetic:anker:rv_0002475|     1|Synthetic title #2475|Synthetic benchmark review #2475 abou...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p00|  2026-11-23|sound_quality| negative|    Synthetic|synthetic:anker:rv_0002875|     1|Synthetic title #2875|Synthetic benchmark review #2875 abou...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p00|  2026-11-23|sound_quality| negative|    Synthetic|synthetic:anker:rv_0000675|     1| Synthetic title #675|Synthetic benchmark review #675 about...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p00|  2026-11-23|sound_quality| negative|    Synthetic|synthetic:anker:rv_0000175|     1| Synthetic title #175|Synthetic benchmark review #175 about...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p02|  2026-11-23| battery_life| negative|    Synthetic|synthetic:anker:rv_0000627|     3| Synthetic title #627|Synthetic benchmark review #627 about...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p02|  2026-11-23| battery_life| negative|    Synthetic|synthetic:anker:rv_0002827|     3|Synthetic title #2827|Synthetic benchmark review #2827 abou...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p02|  2026-11-23| battery_life| negative|    Synthetic|synthetic:anker:rv_0002127|     3|Synthetic title #2127|Synthetic benchmark review #2127 abou...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p02|  2026-11-23|      comfort| negative|    Synthetic|synthetic:anker:rv_0002727|     3|Synthetic title #2727|Synthetic benchmark review #2727 abou...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p02|  2026-11-23|      comfort| negative|    Synthetic|synthetic:anker:rv_0002227|     3|Synthetic title #2227|Synthetic benchmark review #2227 abou...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p02|  2026-11-23|      comfort| negative|    Synthetic|synthetic:anker:rv_0000827|     3| Synthetic title #827|Synthetic benchmark review #827 about...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
+|  earphones|synthetic:anker:earphones_p02|  2026-11-23|sound_quality| negative|    Synthetic|synthetic:anker:rv_0000427|     3| Synthetic title #427|Synthetic benchmark review #427 about...|2026-11-23T10:00:00+07:00|            ps_v1|2026-11-23 10:05:10|
++-----------+-----------------------------+------------+-------------+---------+-------------+--------------------------+------+---------------------+----------------------------------------+-------------------------+-----------------+-------------------+
+only showing top 15 rows
+2026-11-22 19:26:31,094 [INFO] === HOÀN TẤT JOB E03 (Artifacts tại C:\Users\Admin\Downloads\anker-intelligence\data_engineering\outputs\e06_benchmark\spark_e03_3000) ===
