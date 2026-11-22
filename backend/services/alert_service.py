@@ -1,0 +1,40 @@
+from sqlalchemy.orm import Session
+
+from core.ids import PRODUCT_PREFIX, encode_uid
+from repositories import alert_repository, system_repository
+from schemas.alert_schema import AlertData, AlertItem
+from schemas.base_schema import ApiResponse, Meta
+from services.common import resolve_product, validate_category
+
+
+def list_alerts(
+    db: Session, prediction_set_id: str | None, category_id: str | None, product_uid: str | None, limit: int
+) -> ApiResponse[AlertData]:
+    if category_id:
+        validate_category(db, category_id)
+    product_id = resolve_product(db, product_uid).product_id if product_uid else None
+    rows = alert_repository.list_alerts(db, prediction_set_id, category_id, product_id, limit)
+
+    items = [
+        AlertItem(
+            alert_id=row.alert_id,
+            category_id=row.category_id,
+            product_uid=encode_uid(PRODUCT_PREFIX, row.product_id) if row.product_id else None,
+            aspect_id=row.aspect_id,
+            window_type=row.window_type,
+            window_start=row.window_start,
+            support_n=row.support_n,
+            negative_count=row.negative_count,
+            negative_rate=row.negative_rate,
+            baseline=row.baseline_rate,
+            status=row.status,
+            reason=row.reason,
+        )
+        for row in rows
+    ]
+    data_as_of = max((row.data_as_of for row in rows), default=None) or system_repository.get_latest_data_as_of(
+        db, prediction_set_id
+    )
+    return ApiResponse[AlertData](
+        data=AlertData(items=items), meta=Meta(data_as_of=data_as_of, prediction_set_id=prediction_set_id)
+    )

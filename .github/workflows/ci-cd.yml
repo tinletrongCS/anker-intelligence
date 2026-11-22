@@ -1,0 +1,233 @@
+# CI/CD cho Anker Seller Intelligence (dựa theo dadn-server/.github/workflows/ci-cd.yml)
+#
+# - Mỗi Pull Request vào main/dev: chạy toàn bộ check (lint, test SQLite, test PostgreSQL, build Docker, frontend).
+# - Push vào nhánh deploy (mặc định main): chạy lại check, đạt hết thì gọi Render Deploy Hook.
+#
+# Secrets cần tạo (Settings → Secrets and variables → Actions):
+#   RENDER_DEPLOY_HOOK    deploy hook của Web Service backend (bắt buộc để deploy)
+#   RENDER_FRONTEND_HOOK  deploy hook của Static Site frontend (tùy chọn)
+# Variable (tùy chọn): DEPLOY_BRANCH, đổi nhánh deploy, ví dụ "dev". Hướng dẫn: docs/DEPLOY_RENDER.md
+
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+  PG_URL: postgresql://anker:anker@localhost:5432/anker_si
+
+jobs:
+  backend-test:
+    name: Backend · lint + test (SQLite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Test (SQLite in-memory)
+        run: pytest -q
+
+  backend-postgres:
+    name: Backend · migration + test (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: anker
+          POSTGRES_PASSWORD: anker
+          POSTGRES_DB: anker_si
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U anker -d anker_si"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://anker:anker@localhost:5432/anker_si
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Apply migrations twice (chạy lại không được lỗi)
+        run: |
+          python -m scripts.init_db
+          python -m scripts.init_db
+
+      - name: Seed twice (seed lại không nhân bản dữ liệu)
+        run: |
+          python -m scripts.seed
+          python -m scripts.seed
+          count=$(psql "$PG_URL" -tAc "SELECT count(*) FROM review")
+          echo "review rows: $count"
+          test "$count" = "41"
+
+      - name: Test suite on PostgreSQL (mỗi test tạo lại schema từ migrations)
+        env:
+          TEST_DATABASE_URL: ${{ env.PG_URL }}
+        run: pytest -q
+
+  docker:
+    name: Docker image · build + smoke test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: anker
+          POSTGRES_PASSWORD: anker
+          POSTGRES_DB: anker_si
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U anker -d anker_si"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build image (giống Render build)
+        run: docker build -f backend/Dockerfile -t anker-si-api:ci .
+
+      - name: Run container with PORT like Render
+        run: |
+          docker run -d --name api --network host \
+            -e DATABASE_URL="$PG_URL" -e PORT=10000 \
+            anker-si-api:ci
+
+      - name: Wait for /health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:10000/api/v1/health; then exit 0; fi
+            sleep 2
+          done
+          echo "API không lên sau 60 giây"
+          exit 1
+
+      - name: Smoke test với dữ liệu seed
+        run: |
+          docker exec api python -m scripts.seed
+          curl -fsS http://localhost:10000/api/v1/overview \
+            | python3 -c "import json,sys; d=json.load(sys.stdin)['data']; assert d['review_count'] == 41, d; print(d)"
+          curl -fsS "http://localhost:10000/api/v1/reviews?status=pending&limit=5" > /dev/null
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:10000/api/v1/reviews/does-not-exist)
+          test "$code" = "404"
+
+      - name: Container logs
+        if: always()
+        run: docker logs api || true
+
+  frontend:
+    name: Frontend · lint + test + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Detect frontend
+        id: detect
+        run: |
+          if [ -f frontend/package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa có frontend/package.json, bỏ qua job này."
+          fi
+
+      - uses: actions/setup-node@v5
+        if: steps.detect.outputs.exists == 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: frontend
+        run: npm run lint --if-present
+
+      - name: Test
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: frontend
+        run: npm run test --if-present
+
+      - name: Build
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: https://example.invalid/api/v1
+        run: npm run build
+
+  deploy:
+    name: Deploy to Render
+    needs: [backend-test, backend-postgres, docker, frontend]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', vars.DEPLOY_BRANCH || 'main')
+    steps:
+      - name: Trigger backend deploy hook
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Chưa tạo secret RENDER_DEPLOY_HOOK (xem docs/DEPLOY_RENDER.md)"
+            exit 1
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Đã yêu cầu Render deploy backend cho commit ${GITHUB_SHA::7}"
+
+      - name: Trigger frontend deploy hook (nếu có)
+        env:
+          HOOK: ${{ secrets.RENDER_FRONTEND_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "Chưa có RENDER_FRONTEND_HOOK, bỏ qua frontend."
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Đã yêu cầu Render deploy frontend"

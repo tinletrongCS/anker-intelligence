@@ -1,0 +1,36 @@
+# Chạy: docker compose up -d --build   (trong thư mục project/)
+# Kafka (D02) do R1 thêm vào file này sau, để cả nhóm dùng chung một lệnh khởi động.
+name: anker-si
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: anker
+      POSTGRES_PASSWORD: anker
+      POSTGRES_DB: anker_si
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "5436:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U anker -d anker_si"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://anker:anker@db:5432/anker_si
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -1,0 +1,149 @@
+"""Kiểm thử API theo 08_API_Contract và các quy tắc trong tab 06 / 07 của Handoff."""
+
+from sqlalchemy import select
+
+from models import MartAspectWindow, MartReviewWindow
+from tests.conftest import fetch_all
+
+API = "/api/v1"
+
+
+def test_health_returns_envelope_with_ict_time(client):
+    res = client.get(f"{API}/health")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["data"] == {"status": "ok", "service": "anker-si-api", "database": "ok"}
+    assert body["meta"]["generated_at"].endswith("+07:00")
+
+
+def test_overview_numbers_come_from_gold(client, db):
+    gold = db.scalars(
+        select(MartReviewWindow).where(MartReviewWindow.scope == "all", MartReviewWindow.window_type == "all")
+    ).one()
+    body = client.get(f"{API}/overview").json()
+    data, meta = body["data"], body["meta"]
+
+    assert data["review_count"] == gold.review_count == 41
+    assert data["text_review_count"] == gold.text_review_count == 38
+    assert data["predicted_count"] == gold.predicted_count == 32
+    assert data["predicted_coverage"] == gold.predicted_coverage
+    assert data["top_complaints"][0]["aspect_id"] == "thermal_behavior"
+    assert meta["prediction_set_id"] == "ps_seed_v1"
+    assert meta["data_as_of"] == "2026-11-21T20:30:00+07:00"
+
+
+def test_overview_without_gold_is_an_error_not_zeros(empty_client):
+    res = empty_client.get(f"{API}/overview")
+    assert res.status_code == 503
+    assert res.json()["error"]["code"] == "GOLD_NOT_READY"
+
+
+def test_pending_reviews_have_no_sentiment(client):
+    items = fetch_all(client, f"{API}/reviews", status="pending")
+    assert len(items) == 4
+    assert all(item["absa_status"] == "pending" and item["predictions"] == [] for item in items)
+
+
+def test_empty_text_is_not_applicable(client):
+    items = fetch_all(client, f"{API}/reviews", status="not_applicable")
+    assert len(items) == 3
+    assert all(item["text"] == "" and item["predictions"] == [] for item in items)
+
+
+def test_edited_review_uses_current_revision(client):
+    detail = client.get(f"{API}/reviews/rv_041").json()["data"]
+    assert detail["text"].startswith("Sạc ổn nhưng sau 1 tuần")
+    assert detail["rating"] == 2
+    # Kết quả AI của revision cũ không áp dụng cho nội dung mới
+    assert detail["absa_status"] == "pending"
+    assert detail["predictions"] == []
+
+
+def test_reviews_pagination_has_no_overlap(client):
+    first = client.get(f"{API}/reviews", params={"limit": 5}).json()["data"]
+    second = client.get(f"{API}/reviews", params={"limit": 5, "cursor": first["next_cursor"]}).json()["data"]
+    first_ids = {item["review_uid"] for item in first["items"]}
+    second_ids = {item["review_uid"] for item in second["items"]}
+    assert len(first_ids) == len(second_ids) == 5
+    assert first_ids.isdisjoint(second_ids)
+    assert len(fetch_all(client, f"{API}/reviews", limit=7)) == 41
+
+
+def test_aspect_filter_returns_matching_evidence(client):
+    items = fetch_all(client, f"{API}/reviews", aspect_id="thermal_behavior", sentiment="negative")
+    assert len(items) == 5
+    for item in items:
+        prediction = next(p for p in item["predictions"] if p["aspect_id"] == "thermal_behavior")
+        assert prediction["sentiment"] == "negative"
+        assert prediction["evidence_grounded"] and prediction["evidence_text"] in item["text"]
+
+
+def test_review_not_found_uses_contract_error_format(client):
+    res = client.get(f"{API}/reviews/does-not-exist")
+    assert res.status_code == 404
+    body = res.json()
+    assert body["error"] == {"code": "REVIEW_NOT_FOUND", "message": "Không tìm thấy đánh giá này."}
+    assert "generated_at" in body["meta"]
+
+
+def test_invalid_filters_return_422(client):
+    assert client.get(f"{API}/reviews", params={"status": "neutral"}).json()["error"]["code"] == "INVALID_PARAMETER"
+    assert client.get(f"{API}/reviews", params={"limit": 0}).status_code == 422
+    assert client.get(f"{API}/reviews", params={"cursor": "abc"}).json()["error"]["code"] == "INVALID_CURSOR"
+    assert client.get(f"{API}/products", params={"category_id": "laptop"}).status_code == 422
+    assert client.get(f"{API}/products/p_001/aspects", params={"window": "month"}).status_code == 422
+
+
+def test_product_counts_match_review_list(client):
+    """T07: số trên trang Products phải khớp với danh sách review của sản phẩm đó."""
+    products = fetch_all(client, f"{API}/products")
+    assert len(products) == 8
+    for product in products:
+        reviews = fetch_all(client, f"{API}/reviews", product_uid=product["product_uid"])
+        assert product["review_count"] == len(reviews)
+
+
+def test_product_aspects_null_rate_when_no_mention(client, db):
+    body = client.get(f"{API}/products/p_002/aspects", params={"window": "week"}).json()
+    items = body["data"]["items"]
+    assert body["data"]["window"] == "week"
+    assert {item["window_start"] for item in items} == {"2026-10-26", "2026-11-02", "2026-11-09", "2026-11-16"}
+    zero = [item for item in items if item["mention_count"] == 0]
+    assert zero and all(item["negative_rate"] is None for item in zero)
+
+    thermal = next(i for i in items if i["aspect_id"] == "thermal_behavior" and i["window_start"] == "2026-11-16")
+    gold = db.scalars(
+        select(MartAspectWindow).where(
+            MartAspectWindow.scope == "product",
+            MartAspectWindow.product_id == 2,
+            MartAspectWindow.window_type == "week",
+            MartAspectWindow.aspect_id == "thermal_behavior",
+        )
+    ).all()
+    latest = max(gold, key=lambda row: row.window_start)
+    assert (
+        (thermal["mention_count"], thermal["negative_count"]) == (latest.mention_count, latest.negative_count) == (3, 3)
+    )
+
+
+def test_aspect_matrix_filters_by_category(client):
+    items = client.get(f"{API}/aspects/matrix", params={"category_id": "earphones"}).json()["data"]["items"]
+    assert {item["category_id"] for item in items} == {"earphones"}
+    assert "sound_quality" in {item["aspect_id"] for item in items}
+    assert "charging_speed" not in {item["aspect_id"] for item in items}
+
+
+def test_alerts_do_not_flag_small_samples(client):
+    """T06: mẫu ít nhưng phàn nàn cao phải ghi 'insufficient_sample', không gắn emerging."""
+    items = client.get(f"{API}/alerts").json()["data"]["items"]
+    emerging = [item for item in items if item["status"] == "emerging"]
+    assert [(i["category_id"], i["aspect_id"]) for i in emerging] == [("charger", "thermal_behavior")]
+    assert all(item["support_n"] >= 4 for item in emerging)
+    assert all(item["support_n"] < 4 for item in items if item["status"] == "insufficient_sample")
+
+
+def test_freshness_pending_count(client):
+    data = client.get(f"{API}/system/freshness").json()["data"]
+    assert data["pending_count"] == 4
+    assert data["data_as_of"] == "2026-11-21T20:30:00+07:00"
+    assert data["last_ingested_at"].endswith("+07:00")

@@ -1,0 +1,8 @@
+line-length = 120
+target-version = "py312"
+
+[lint]
+# E/F: lỗi cơ bản · I: thứ tự import · B: lỗi logic hay gặp · UP: cú pháp Python mới
+select = ["E", "F", "I", "B", "UP"]
+# Giữ Generic[T] cho model Pydantic thay vì cú pháp class X[T] (PEP 695)
+ignore = ["UP046"]
