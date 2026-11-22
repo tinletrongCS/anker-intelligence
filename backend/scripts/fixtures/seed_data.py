@@ -9,16 +9,19 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import NamedTuple
 
-from sqlalchemy import text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from core.timeutils import ICT, utc_now
 from models import (
     AbsaAspect,
     AbsaPrediction,
+    Alert,
     Aspect,
     AspectApplicability,
     Category,
+    MartAspectWindow,
+    MartReviewWindow,
     PipelineRun,
     PredictionSet,
     Product,
@@ -30,6 +33,7 @@ from scripts.fixtures.fake_gold import build_fake_gold
 SEED_KEY_PREFIX = "seed:"
 PREDICTION_SET_ID = "ps_seed_v1"
 TAXONOMY_VERSION = "taxonomy_seed_v1"
+SEED_JOB_NAME = "seed_fixture"
 
 CATEGORIES = [
     ("charger", "Củ sạc"),
@@ -350,6 +354,74 @@ def clear_business_data(db: Session) -> None:
         db.execute(text(f"DELETE FROM {table}"))
 
 
+def count_non_seed_rows(db: Session) -> dict[str, int]:
+    """Đếm dữ liệu KHÔNG do seed tạo (của R1–R3). Khác 0 ở mục nào thì không được xóa toàn bộ DB."""
+    seed_like = f"{SEED_KEY_PREFIX}%"
+    counts = {
+        "review": db.scalar(select(func.count()).select_from(Review).where(Review.review_key.not_like(seed_like))),
+        "dim_product": db.scalar(
+            select(func.count()).select_from(Product).where(Product.product_key.not_like(seed_like))
+        ),
+        "prediction_set": db.scalar(
+            select(func.count()).select_from(PredictionSet).where(PredictionSet.prediction_set_id != PREDICTION_SET_ID)
+        ),
+        "dim_aspect": db.scalar(
+            select(func.count()).select_from(Aspect).where(Aspect.taxonomy_version != TAXONOMY_VERSION)
+        ),
+        "pipeline_run": db.scalar(
+            select(func.count()).select_from(PipelineRun).where(PipelineRun.job_name != SEED_JOB_NAME)
+        ),
+    }
+    return {table: n for table, n in counts.items() if n}
+
+
+def clear_seed_data(db: Session) -> dict[str, int]:
+    """Chỉ xóa những dòng do seed tạo; dữ liệu thật của R1–R3 được giữ nguyên.
+
+    Dùng khi DB dùng chung (Supabase) chuyển từ dữ liệu minh họa sang dữ liệu thật.
+    """
+    seed_like = f"{SEED_KEY_PREFIX}%"
+    products = list(db.scalars(select(Product.product_id).where(Product.product_key.like(seed_like))))
+    reviews = list(db.scalars(select(Review.review_id).where(Review.review_key.like(seed_like))))
+    revisions = list(db.scalars(select(ReviewRevision.revision_id).where(ReviewRevision.review_id.in_(reviews))))
+    predictions = list(
+        db.scalars(
+            select(AbsaPrediction.prediction_id).where(
+                or_(AbsaPrediction.revision_id.in_(revisions), AbsaPrediction.prediction_set_id == PREDICTION_SET_ID)
+            )
+        )
+    )
+
+    for model in (Alert, MartAspectWindow, MartReviewWindow):
+        db.execute(
+            delete(model).where(or_(model.prediction_set_id == PREDICTION_SET_ID, model.product_id.in_(products)))
+        )
+    db.execute(delete(PipelineRun).where(PipelineRun.job_name == SEED_JOB_NAME))
+    db.execute(delete(AbsaAspect).where(AbsaAspect.prediction_id.in_(predictions)))
+    db.execute(delete(AbsaPrediction).where(AbsaPrediction.prediction_id.in_(predictions)))
+    db.execute(update(Review).where(Review.review_id.in_(reviews)).values(current_revision_id=None))
+    db.execute(delete(ReviewRevision).where(ReviewRevision.review_id.in_(reviews)))
+    db.execute(delete(Review).where(Review.review_id.in_(reviews)))
+    db.execute(delete(Product).where(Product.product_id.in_(products)))
+    db.execute(delete(PredictionSet).where(PredictionSet.prediction_set_id == PREDICTION_SET_ID))
+
+    # Aspect của taxonomy seed chỉ xóa khi dữ liệu thật không còn dùng tới
+    in_use = (
+        set(db.scalars(select(AbsaAspect.aspect_id).distinct()))
+        | set(db.scalars(select(MartAspectWindow.aspect_id).distinct()))
+        | set(db.scalars(select(Alert.aspect_id).distinct()))
+    )
+    seed_aspects = [
+        aspect_id
+        for aspect_id in db.scalars(select(Aspect.aspect_id).where(Aspect.taxonomy_version == TAXONOMY_VERSION))
+        if aspect_id not in in_use
+    ]
+    db.execute(delete(AspectApplicability).where(AspectApplicability.aspect_id.in_(seed_aspects)))
+    db.execute(delete(Aspect).where(Aspect.aspect_id.in_(seed_aspects)))
+    db.flush()
+    return {"reviews": len(reviews), "products": len(products), "aspects": len(seed_aspects)}
+
+
 def _add_revision(db: Session, review: Review, n: int, body: str, rating: int | None, fetched: datetime, idx: int):
     revision = ReviewRevision(
         review_id=review.review_id,
@@ -456,7 +528,7 @@ def seed_database(db: Session) -> dict:
     _add_revision(db, review, n, body, rating, _local(EDITED_REVIEW["edited_at"]), 2)
 
     run = PipelineRun(
-        job_name="seed_fixture",
+        job_name=SEED_JOB_NAME,
         status="running",
         started_at=utc_now(),
         note="Gold GIẢ LẬP từ dữ liệu seed; số chính thức do Spark job của R2 ghi",
