@@ -1,4 +1,0 @@
-category_id,product_key,window_start,aspect_id,sentiment,evidence_text,review_key,rating,title,text,review_created_at,prediction_set_id,data_as_of
-product_line_a,src:shop:p_001,2026-11-16,thermal_behavior,negative,too hot,src:shop:rv_001,3,Product Line A,Good performance but gets too hot quickly.,2026-11-16T08:00:00+07:00,ps_v1,2026-11-19T03:05:10.000000000
-product_line_a,src:shop:p_001,2026-11-16,thermal_behavior,negative,overheats,src:shop:rv_002,1,Product Line A,Updated: overheats after 2 days and drops power.,2026-11-17T10:00:00+07:00,ps_v1,2026-11-19T03:05:10.000000000
-product_line_b,src:shop:p_002,2026-11-16,comfort,negative,hurts ears,src:shop:rv_007,4,Product Line B,"Clear audio, average battery, hurts ears after long use.",,ps_v1,2026-11-19T03:05:10.000000000
