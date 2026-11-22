@@ -1,11 +1,28 @@
 from sqlalchemy import Row, and_, select
 from sqlalchemy.orm import Session
 
-from models import Category, MartReviewWindow, Product
+from models import Aspect, AspectApplicability, Category, MartReviewWindow, Product
 
 
 def category_exists(db: Session, category_id: str) -> bool:
     return db.get(Category, category_id) is not None
+
+
+def list_categories(db: Session) -> list[Category]:
+    return list(db.scalars(select(Category).order_by(Category.category_id)))
+
+
+def list_aspects(db: Session) -> list[Aspect]:
+    return list(db.scalars(select(Aspect).order_by(Aspect.aspect_id)))
+
+
+def list_applicable_pairs(db: Session) -> list[Row]:
+    stmt = (
+        select(AspectApplicability.category_id, AspectApplicability.aspect_id)
+        .where(AspectApplicability.applicable.is_(True))
+        .order_by(AspectApplicability.category_id, AspectApplicability.aspect_id)
+    )
+    return list(db.execute(stmt).all())
 
 
 def get_product(db: Session, product_id: int) -> Product | None:

@@ -1,6 +1,10 @@
 # Dashboard Anker Seller Intelligence
 
+Dashboard React + TypeScript + ECharts, giao diện theo phong cách Metabase. Cấu trúc thư mục, danh sách trang và quy
+tắc khi sửa giao diện: xem mục **5b. Phát triển frontend** trong README ở thư mục gốc.
+
 Chạy tại máy: sao chép `.env.example` thành `.env`, đặt `VITE_API_BASE_URL` trỏ đến backend, rồi chạy `npm ci` và `npm run dev`.
+Kiểm tra trước khi tạo PR: `npm test` và `npm run build`.
 
 Triển khai trên Render bằng **Static Site** từ cùng repository:
 

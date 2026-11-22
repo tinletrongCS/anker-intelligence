@@ -1,52 +1,42 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import '@fontsource/lato/400.css';
+import '@fontsource/lato/700.css';
+import '@fontsource/lato/900.css';
+import './styles/tokens.css';
+import './styles/app.css';
+
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, NavLink, Route, Routes, useParams, useSearchParams } from 'react-router-dom';
-import { apiGet, ApiError, type Alert, type Aspect, type Freshness, type Matrix, type Meta, type Overview, type Page, type Product, type Response, type Review, type ReviewDetail } from './api';
-import { date, rate, status } from './format.mjs';
-import './style.css';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
-const categories: Record<string, string> = {charger:'Củ sạc', cable:'Cáp sạc', power_bank:'Pin dự phòng', earphones:'Tai nghe'};
-const sentiments: Record<string, string> = {positive:'Khen', negative:'Chê', neutral:'Trung lập', mixed:'Vừa khen vừa chê'};
-const label = (id: string) => categories[id] || id.replaceAll('_', ' ');
-const reviewLink = (params: Record<string,string>) => `/reviews?${new URLSearchParams(params)}`;
+import { AppShell } from './components/AppShell';
+import { TaxonomyProvider } from './lib/labels';
+import { AlertsPage } from './pages/AlertsPage';
+import { DataPage, NotFoundPage } from './pages/DataPage';
+import { HomePage } from './pages/HomePage';
+import { OverviewDashboard } from './pages/OverviewDashboard';
+import { ProductDashboard } from './pages/ProductDashboard';
+import { ProductsPage } from './pages/ProductsPage';
+import { ReviewDetailPage } from './pages/ReviewDetailPage';
+import { ReviewsPage } from './pages/ReviewsPage';
 
-function useApi<T>(path: string, params: Record<string,string> = {}) {
-  const [result, setResult] = useState<Response<T> | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [version, setVersion] = useState(0);
-  const query = new URLSearchParams(params).toString();
-  useEffect(() => { let active = true; setLoading(true); setError(null); setResult(null);
-    apiGet<T>(path, Object.fromEntries(new URLSearchParams(query))).then(r => { if (active) setResult(r); }).catch(e => { if (active) setError(e); }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [path, query, version]);
-  return { result, error, loading, retry: () => setVersion(v => v + 1) };
-}
-function DataState<T>({state, children}: {state: ReturnType<typeof useApi<T>>; children: (data: T, meta: Meta) => ReactNode}) {
-  if (state.loading) return <div className="state">Đang tải dữ liệu…</div>;
-  if (state.error) return <div className="state error"><strong>Không thể tải dữ liệu</strong><p>{state.error.code === 'GOLD_NOT_READY' ? 'Chưa có số liệu tổng hợp. Cần chạy job Gold hoặc nạp dữ liệu mẫu.' : state.error.message}</p><button onClick={state.retry}>Thử lại</button></div>;
-  return state.result ? <>{state.result.meta.prediction_set_id?.startsWith('ps_seed') && <div className="demo">Đang hiển thị dữ liệu minh họa, không phải dữ liệu thật.</div>}{children(state.result.data, state.result.meta)}</> : null;
-}
-function Updated({meta}: {meta: Meta}) { return <p className="updated">Số liệu cập nhật đến {date(meta.data_as_of)}</p>; }
-function Empty() { return <p className="empty">Chưa có dữ liệu phù hợp.</p>; }
-function Heading({eyebrow, title, description}: {eyebrow:string; title:string; description:string}) { return <div className="heading"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div><span className="heading-mark">SI<span>.</span></span></div>; }
-function Layout() {
-  const freshness = useApi<Freshness>('/system/freshness');
-  return <div className="app"><aside className="sidebar"><Link className="brand" to="/"><span className="brand-icon">a<span>.</span></span><span>ANKER<small>SELLER INTELLIGENCE</small></span></Link><p className="nav-label">KHÔNG GIAN LÀM VIỆC</p><nav>{[['/','Tổng quan','◫'],['/products','Sản phẩm','▤'],['/reviews','Đánh giá','◉'],['/alerts','Theo dõi','◇']].map(([to,title,icon]) => <NavLink key={to} to={to} end={to === '/'} className={({isActive}) => isActive ? 'active' : ''}><span>{icon}</span>{title}</NavLink>)}</nav><div className="side-bottom"><span className="pulse"/> DỮ LIỆU PHÂN TÍCH<small>Hiểu khách hàng.<br/>Cải thiện sản phẩm.</small></div></aside><div className="content"><header className="topbar"><span>SELLER INTELLIGENCE <b>/</b> DASHBOARD</span><span className="top-right">● &nbsp;Bảng điều khiển</span></header><main><Routes><Route path="/" element={<Dashboard/>}/><Route path="/products" element={<Products/>}/><Route path="/products/:id" element={<ProductDetail/>}/><Route path="/reviews" element={<Reviews/>}/><Route path="/reviews/:id" element={<ReviewDetailPage/>}/><Route path="/alerts" element={<Alerts/>}/><Route path="*" element={<div className="state">Không tìm thấy trang. <Link to="/">Về tổng quan</Link></div>}/></Routes></main><footer>{freshness.result ? <>Số liệu cập nhật đến {date(freshness.result.data.data_as_of)} <span>·</span> {freshness.result.data.pending_count} đánh giá đang chờ AI</> : 'Thông tin cập nhật dữ liệu chưa sẵn sàng'}</footer></div></div>;
-}
-function Dashboard() {
- const overview = useApi<Overview>('/overview'); const matrix = useApi<{items:Matrix[]}>('/aspects/matrix');
- return <><Heading eyebrow="TỔNG QUAN" title="Lắng nghe khách hàng" description="Một góc nhìn rõ ràng hơn về trải nghiệm sản phẩm của bạn."/><DataState state={overview}>{(d,meta)=><><div className="metrics">{[['TỔNG ĐÁNH GIÁ',d.review_count,'Tất cả đánh giá'],['CÓ NỘI DUNG',d.text_review_count,'Đánh giá có văn bản'],['ĐÃ PHÂN TÍCH',d.predicted_count,'Có kết quả AI hợp lệ'],['ĐỘ PHỦ AI',rate(d.predicted_coverage,d.text_review_count),'Không tính chờ hoặc lỗi']].map(([title,value,note])=><div className="metric" key={title}><span>{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div><div className="section-grid"><section className="panel"><div className="panel-head"><div><span className="eyebrow">TIẾNG NÓI KHÁCH HÀNG</span><h2>Phàn nàn nổi bật</h2></div><span className="panel-icon">↗</span></div><p className="muted">Những khía cạnh được nhắc đến với cảm xúc tiêu cực.</p>{d.top_complaints.length ? <div className="complaints">{d.top_complaints.map((c,i)=><Link className="complaint" key={c.aspect_id} to={reviewLink({aspect_id:c.aspect_id,sentiment:'negative'})}><span className="rank">{String(i+1).padStart(2,'0')}</span><span className="complaint-name">{label(c.aspect_id)}<small>Nhắc đến {c.mention_count} lần</small></span><strong>{c.negative_count}</strong><span className="muted">lượt chê</span></Link>)}</div>:<Empty/>}<Updated meta={meta}/></section><section className="panel accent-panel"><span className="eyebrow">GÓC NHÌN NHANH</span><h2>Mỗi đánh giá đều có câu chuyện.</h2><p>Theo dõi các khía cạnh khách hàng nhắc đến và tìm hiểu bằng chứng trong từng đánh giá.</p><Link className="light-link" to="/reviews">Khám phá đánh giá</Link><div className="quote-mark">“</div></section></div></>}</DataState><section className="panel matrix"><div className="panel-head"><div><span className="eyebrow">PHÂN TÍCH KHÍA CẠNH</span><h2>Tỷ lệ đánh giá tiêu cực</h2></div><Link to="/products">Xem sản phẩm</Link></div><p className="muted">Tỷ lệ theo nhóm sản phẩm và khía cạnh được nhắc đến.</p><DataState state={matrix}>{(d,meta)=><>{d.items.length ? <div className="matrix-list">{d.items.map(item=><Link key={`${item.category_id}-${item.aspect_id}`} to={reviewLink({category_id:item.category_id,aspect_id:item.aspect_id,sentiment:'negative'})}><span>{label(item.category_id)} <b>·</b> {label(item.aspect_id)}</span><strong>{rate(item.negative_rate,item.mention_count)}</strong></Link>)}</div>:<Empty/>}<Updated meta={meta}/></>}</DataState></section></>;
-}
-function Category({value,onChange}: {value:string; onChange:(v:string)=>void}) {return <select aria-label="Nhóm sản phẩm" value={value} onChange={e=>onChange(e.target.value)}><option value="">Tất cả nhóm sản phẩm</option>{Object.entries(categories).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>;}
-function Products() { const [search,setSearch]=useSearchParams(); const category=search.get('category_id')||''; const state=useApi<Page<Product>>('/products',{category_id:category,limit:'100'}); return <><Heading eyebrow="DANH MỤC" title="Sản phẩm" description="Theo dõi hiệu suất phân tích của từng sản phẩm."/><section className="panel"><div className="toolbar"><h2>Danh sách sản phẩm</h2><Category value={category} onChange={v=>setSearch(v?{category_id:v}:{})}/></div><DataState state={state}>{(d,meta)=><>{d.items.length?<div className="table-wrap"><table><thead><tr><th>SẢN PHẨM</th><th>NHÓM</th><th>ĐÁNH GIÁ</th><th>CÓ NỘI DUNG</th><th>ĐỘ PHỦ AI</th></tr></thead><tbody>{d.items.map(p=><tr key={p.product_uid}><td><Link className="item-link" to={`/products/${encodeURIComponent(p.product_uid)}`}>{p.product_name}</Link><small className="sub">{p.product_uid}</small></td><td>{label(p.category_id)}</td><td>{p.review_count ?? '—'}</td><td>{p.text_review_count ?? '—'}</td><td>{rate(p.predicted_coverage,p.text_review_count)}</td></tr>)}</tbody></table></div>:<Empty/>}{d.next_cursor && <p className="muted">Danh sách đang hiển thị 100 sản phẩm đầu tiên.</p>}<Updated meta={meta}/></>}</DataState></section></>; }
-function ProductDetail() { const {id=''}=useParams(); const [search,setSearch]=useSearchParams(); const window=search.get('window')||'week'; const state=useApi<{product_uid:string;items:Aspect[]}>(`/products/${encodeURIComponent(id)}/aspects`,{window}); return <><Heading eyebrow="SẢN PHẨM" title={id} description="Phân tích khía cạnh theo từng khoảng thời gian."/><section className="panel"><div className="toolbar"><Link to="/products">← Danh sách sản phẩm</Link><select aria-label="Khoảng thời gian" value={window} onChange={e=>setSearch({window:e.target.value})}><option value="week">Theo tuần</option><option value="28d">28 ngày</option></select></div><DataState state={state}>{(d,meta)=><>{d.items.length?<div className="table-wrap"><table><thead><tr><th>KHÍA CẠNH</th><th>KỲ BẮT ĐẦU</th><th>CÓ NỘI DUNG</th><th>NHẮC ĐẾN</th><th>CHÊ</th><th>TỶ LỆ CHÊ</th><th>TỶ LỆ PHÀN NÀN</th></tr></thead><tbody>{d.items.map((a,i)=><tr key={`${a.aspect_id}-${a.window_start}-${i}`}><td><Link className="item-link" to={reviewLink({product_uid:id,aspect_id:a.aspect_id})}>{label(a.aspect_id)}</Link></td><td>{a.window_start}</td><td>{a.text_review_count}</td><td>{a.mention_count}</td><td>{a.negative_count}</td><td>{rate(a.negative_rate,a.mention_count)}</td><td>{rate(a.complaint_prevalence,a.text_review_count)}</td></tr>)}</tbody></table></div>:<Empty/>}<Updated meta={meta}/></>}</DataState></section></>; }
-function Reviews() {
- const [search,setSearch]=useSearchParams(); const filters=Object.fromEntries(search); const state=useApi<Page<Review>>('/reviews',{...filters,limit:'20'});
- const setFilter=(key:string,value:string)=>{ const next=new URLSearchParams(search); next.delete('cursor'); if(value) next.set(key,value); else next.delete(key); setSearch(next); };
- return <><Heading eyebrow="TIẾNG NÓI KHÁCH HÀNG" title="Đánh giá" description="Khám phá phản hồi và kết quả phân tích của từng đánh giá."/><section className="panel"><div className="toolbar filters"><h2>Đánh giá khách hàng</h2><Category value={filters.category_id||''} onChange={v=>setFilter('category_id',v)}/><select aria-label="Cảm xúc" value={filters.sentiment||''} onChange={e=>setFilter('sentiment',e.target.value)}><option value="">Tất cả cảm xúc</option>{Object.entries(sentiments).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select><select aria-label="Trạng thái AI" value={filters.status||''} onChange={e=>setFilter('status',e.target.value)}><option value="">Tất cả trạng thái</option>{['ok','pending','invalid_output','model_error','not_applicable'].map(v=><option key={v} value={v}>{status(v)}</option>)}</select><button className="secondary" onClick={()=>setSearch({})}>Xóa bộ lọc</button></div>{(filters.product_uid || filters.aspect_id) && <p className="muted">Bộ lọc: {[filters.product_uid,filters.aspect_id && label(filters.aspect_id)].filter(Boolean).join(' · ')}</p>}<DataState state={state}>{(d,meta)=><>{d.items.length?<div className="review-list">{d.items.map(r=><article className="review" key={r.review_uid}><div className="review-top"><Link className="item-link" to={`/reviews/${encodeURIComponent(r.review_uid)}`}>{r.review_uid}</Link><span className={`badge ${r.absa_status}`}>{status(r.absa_status)}</span></div><div className="review-meta">{r.rating != null && <span>★ {r.rating}/5</span>}<span>{r.review_created_at ? date(r.review_created_at) : 'Không có ngày'}</span><Link to={`/products/${encodeURIComponent(r.product_uid)}`}>{r.product_uid}</Link></div><p>{r.text || 'Đánh giá không có nội dung.'}</p><div className="chips">{r.absa_status==='ok' ? r.predictions.map((p,i)=><span className={`chip ${p.sentiment}`} key={i}>{label(p.aspect_id)} · {sentiments[p.sentiment] || p.sentiment}</span>) : <span className="muted">Chưa có nhãn AI</span>}</div></article>)}</div>:<Empty/>}<div className="pagination">{filters.cursor && <button className="secondary" onClick={()=>setFilter('cursor','')}>Về trang đầu</button>}{d.next_cursor && <button onClick={()=>{const next=new URLSearchParams(search); next.set('cursor',d.next_cursor!); setSearch(next);}}>Trang tiếp theo</button>}</div><Updated meta={meta}/></>}</DataState></section></>;
-}
-function ReviewDetailPage() { const {id=''}=useParams(); const state=useApi<ReviewDetail>(`/reviews/${encodeURIComponent(id)}`); return <><Heading eyebrow="CHI TIẾT" title="Đánh giá khách hàng" description="Nội dung gốc và các khía cạnh được mô hình nhận diện."/><section className="panel"><Link to="/reviews">← Danh sách đánh giá</Link><DataState state={state}>{(r)=><><div className="detail-head"><div><h2>{r.product_name}</h2><Link to={`/products/${encodeURIComponent(r.product_uid)}`}>{r.product_uid}</Link></div><span className={`badge ${r.absa_status}`}>{status(r.absa_status)}</span></div><p className="review-meta">{r.rating != null && `★ ${r.rating}/5 · `}Đánh giá: {r.review_created_at ? date(r.review_created_at) : 'Không có ngày'} · Thu thập: {date(r.fetched_at)} · Phân tích: {r.predicted_at ? date(r.predicted_at) : 'Chưa có'}</p><blockquote>{r.text || 'Đánh giá không có nội dung.'}</blockquote>{r.absa_error && <p className="error">{r.absa_error}</p>}<h2>Kết quả phân tích</h2>{r.absa_status==='ok' && r.predictions.length ? <div className="table-wrap"><table><thead><tr><th>KHÍA CẠNH</th><th>CẢM XÚC</th><th>BẰNG CHỨNG</th><th>CÓ TRONG ĐÁNH GIÁ</th></tr></thead><tbody>{r.predictions.map((p,i)=><tr key={i}><td>{label(p.aspect_id)}</td><td>{sentiments[p.sentiment] || p.sentiment}</td><td>{p.evidence_text || '—'}</td><td>{p.evidence_grounded ? 'Có' : 'Không'}</td></tr>)}</tbody></table></div>:<p className="muted">Chưa có nhãn AI.</p>}</>}</DataState></section></>; }
-function Alerts() {const state=useApi<{items:Alert[]}>('/alerts',{limit:'100'}); return <><Heading eyebrow="THEO DÕI" title="Vấn đề cần chú ý" description="Những tín hiệu được tổng hợp từ phản hồi khách hàng."/><section className="panel"><div className="panel-head"><h2>Tín hiệu gần đây</h2></div><DataState state={state}>{(d,meta)=><>{d.items.length?<div className="alert-list">{d.items.map(a=><article className="alert-row" key={a.alert_id}><div><span className={`badge ${a.status}`}>{a.status==='insufficient_sample'?'Chưa đủ mẫu':a.status==='emerging'?'Cần chú ý':'Theo dõi'}</span><h3>{label(a.aspect_id)} <span>· {label(a.category_id)}</span></h3><p>{a.reason}</p><small>{a.window_start} {a.product_uid && <>· <Link to={`/products/${encodeURIComponent(a.product_uid)}`}>{a.product_uid}</Link></>}</small></div><strong>{rate(a.negative_rate,a.support_n)}</strong></article>)}</div>:<Empty/>}<Updated meta={meta}/></>}</DataState></section></>; }
-
-createRoot(document.getElementById('root')!).render(<BrowserRouter><Layout/></BrowserRouter>);
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <TaxonomyProvider>
+        <AppShell>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/dashboard" element={<OverviewDashboard />} />
+            <Route path="/products" element={<ProductsPage />} />
+            <Route path="/products/:productUid" element={<ProductDashboard />} />
+            <Route path="/reviews" element={<ReviewsPage />} />
+            <Route path="/reviews/:reviewUid" element={<ReviewDetailPage />} />
+            <Route path="/alerts" element={<AlertsPage />} />
+            <Route path="/data" element={<DataPage />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </AppShell>
+      </TaxonomyProvider>
+    </BrowserRouter>
+  </StrictMode>,
+);

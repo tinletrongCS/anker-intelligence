@@ -89,12 +89,12 @@ Nguyên tắc xuyên suốt:
 | Thành phần | Role | Thư mục | Trạng thái |
 |---|---|---|---|
 | Schema PostgreSQL, migration, dữ liệu minh họa | R4 | `database/`, `backend/scripts/` | Đã có |
-| REST API (FastAPI) | R4 | `backend/` | Đã có: 9 endpoint, chạy trên dữ liệu minh họa |
+| REST API (FastAPI) | R4 | `backend/` | Đã có: 12 endpoint, chạy trên dữ liệu minh họa |
 | CI/CD (GitHub Actions → Render) | R4 | `.github/` | Đã có |
 | Kafka, collector, router, pg-sink | R1 | `ingestion/` *(đề xuất)* | Chưa có |
 | Spark Bronze/Silver/Gold, Polars oracle, benchmark | R2 | `spark/` *(đề xuất)* | Chưa có |
 | Taxonomy, prompt, AI worker, đánh giá mô hình | R3 | `ai/` *(đề xuất)* | Chưa có |
-| Dashboard | R4 | `frontend/` | Chưa có |
+| Dashboard (React + ECharts, phong cách Metabase) | R4 | `frontend/` | Đã có: 8 trang, chạy trên dữ liệu minh họa |
 
 Tiến độ chi tiết theo mã việc (D01–D06, E01–E06, M01–M06, W01–W06) được cập nhật ở sheet `01_Tien_do` của file
 Handoff.
@@ -125,6 +125,14 @@ Handoff.
 │   ├── tests/
 │   ├── Dockerfile
 │   └── requirements*.txt
+├── frontend/                        # dashboard React + TypeScript + ECharts (xem mục 5b)
+│   ├── src/api/                     # gọi API, kiểu dữ liệu, hook useApi có cache
+│   ├── src/charts/                  # wrapper ECharts và các mẫu biểu đồ
+│   ├── src/components/              # khung ứng dụng, thẻ dashboard, bảng, bộ lọc, nhãn
+│   ├── src/pages/                   # các trang
+│   ├── src/lib/                     # định dạng số, taxonomy, tô màu, tô sáng bằng chứng
+│   ├── src/styles/                  # token màu và CSS
+│   └── tests/
 └── docker-compose.yml               # PostgreSQL + API cho môi trường dev
 ```
 
@@ -190,7 +198,7 @@ uvicorn main:app --reload
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
 | `DATABASE_URL` | `postgresql+psycopg://anker:anker@localhost:5436/anker_si` | Chuỗi kết nối. Dùng DB chung trên Supabase thì xem [mục 8](#môi-trường-database). URL dạng `postgresql://` hoặc `postgres://` được tự chuyển sang driver psycopg |
-| `CORS_ORIGINS` | `["http://localhost:5173","http://localhost:8501"]` | Danh sách origin của frontend, dạng JSON |
+| `CORS_ORIGINS` | `localhost` cổng 5173, 5174, 4173, 8501 | Danh sách origin của frontend, dạng JSON. Trên Render đặt URL thật của frontend |
 | `DEFAULT_PREDICTION_SET_ID` | *(trống)* | Phiên bản AI dùng khi bảng `prediction_set` chưa có dòng active |
 | `DB_ECHO` | `false` | In câu SQL ra log |
 | `PORT` | `8000` | Cổng của container. Render tự đặt biến này |
@@ -209,12 +217,54 @@ uvicorn main:app --reload
 | `pytest` | Chạy test |
 | `ruff check . && ruff format --check .` | Kiểm tra lint và định dạng |
 
+### 5b. Phát triển frontend
+
+Dashboard viết bằng React 19 + TypeScript + ECharts, build bằng Vite. Giao diện theo phong cách Metabase:
+- thanh trên cùng có breadcrumb và ô tìm kiếm (`Ctrl K`), sidebar trắng;
+- dashboard gồm các thẻ biểu đồ, có tab và bộ lọc lưu trên URL;
+- bảng có sắp xếp và tô màu theo giá trị, mỗi thẻ biểu đồ có nút chuyển sang dạng bảng;
+- trang chi tiết bản ghi dạng "object detail".
+
+Màu sắc lấy theo bảng màu mã nguồn mở của Metabase (`src/styles/tokens.css`). Code được viết riêng, không sao chép
+mã nguồn hay logo của Metabase.
+
+```powershell
+cd frontend
+npm ci
+copy .env.example .env      # VITE_API_BASE_URL trỏ tới backend, mặc định http://localhost:8000/api/v1
+npm run dev                 # http://localhost:5173
+```
+
+| Lệnh | Tác dụng |
+|---|---|
+| `npm run dev` | Chạy dev server |
+| `npm test` | Test các hàm định dạng, tô sáng bằng chứng, tô màu cảnh báo (`node --test`) |
+| `npm run build` | Kiểm tra kiểu TypeScript và build ra `dist/` |
+
+| Trang | Đường dẫn | Nội dung |
+|---|---|---|
+| Trang chủ | `/` | Lối tắt và số liệu chính |
+| Tổng quan đánh giá | `/dashboard` | 3 tab Tổng quan · Khía cạnh · Xu hướng; lọc theo nhóm sản phẩm và kỳ |
+| Sản phẩm | `/products` | Bảng sản phẩm, tìm theo tên |
+| Dashboard sản phẩm | `/products/:uid` | Tỷ lệ chê theo kỳ, lượt chê kỳ gần nhất, đánh giá gần đây |
+| Đánh giá khách hàng | `/reviews` | Lọc theo nhóm, sản phẩm, khía cạnh, cảm xúc, trạng thái AI; tô sáng bằng chứng |
+| Chi tiết đánh giá | `/reviews/:uid` | Nội dung, nhãn AI và bằng chứng |
+| Cảnh báo phàn nàn | `/alerts` | Tăng đáng chú ý / theo dõi / chưa đủ mẫu |
+| Danh mục & tình trạng | `/data` | Mốc cập nhật, taxonomy |
+
+Quy tắc khi sửa frontend:
+- Chỉ hiển thị số API trả về, không tự tính lại KPI.
+- Đánh giá `pending` hay bị lỗi không bao giờ hiện là "Trung lập".
+- Tỷ lệ `null` hiện "—" kèm số mẫu N.
+- Mục "Chưa đủ mẫu" không tô màu cảnh báo.
+
 ## 6. Kiểm thử
 
 | Chế độ | Lệnh | Phạm vi |
 |---|---|---|
-| SQLite in-memory | `pytest` | 26 test về API contract, quy tắc nghiệp vụ và an toàn dữ liệu seed. Không cần Docker |
-| PostgreSQL | đặt `TEST_DATABASE_URL` rồi `pytest` | 26 test trên + 7 test ràng buộc chỉ PostgreSQL có (`UNIQUE NULLS NOT DISTINCT`, CHECK, cột generated, câu upsert của R1) |
+| SQLite in-memory | `pytest` | 35 test về API contract, endpoint dashboard, quy tắc nghiệp vụ và an toàn dữ liệu seed. Không cần Docker |
+| PostgreSQL | đặt `TEST_DATABASE_URL` rồi `pytest` | 35 test trên + 7 test ràng buộc chỉ PostgreSQL có (`UNIQUE NULLS NOT DISTINCT`, CHECK, cột generated, câu upsert của R1) |
+| Frontend | `npm test` trong `frontend/` | 10 test hàm định dạng và hiển thị |
 
 Ở chế độ PostgreSQL, mỗi test xóa schema `public` và chạy lại toàn bộ migration. Vì vậy phải dùng **database riêng
 cho test**, không dùng `anker_si`:
@@ -237,7 +287,7 @@ Base URL: `/api/v1`. Mọi endpoint đều là `GET`. Tài liệu đầy đủ v
 | Ưu tiên | Endpoint | Mục đích | Nguồn dữ liệu |
 |---|---|---|---|
 | P0 | `/health` | Kiểm tra backend và DB | DB ping |
-| P0 | `/overview` | Tổng review, độ phủ AI, phàn nàn nổi bật | Gold |
+| P0 | `/overview?category_id=` | Tổng review, độ phủ AI, số review chờ / lỗi AI, phàn nàn nổi bật | Gold |
 | P0 | `/aspects/matrix?category_id=` | Tỷ lệ chê theo ngành hàng × khía cạnh | Gold |
 | P0 | `/products?category_id=&limit=&cursor=` | Danh sách sản phẩm | `dim_product` + Gold |
 | P0 | `/products/{product_uid}/aspects?window=week\|28d` | Khía cạnh của một sản phẩm theo thời gian | Gold |
@@ -245,6 +295,13 @@ Base URL: `/api/v1`. Mọi endpoint đều là `GET`. Tài liệu đầy đủ v
 | P0 | `/reviews/{review_uid}` | Chi tiết review và bằng chứng cho từng nhãn | review + kết quả AI |
 | P1 | `/alerts?category_id=&product_uid=&limit=` | Vấn đề cần theo dõi | `alert` |
 | P1 | `/system/freshness` | Mốc cập nhật dữ liệu, số review chờ AI | review + Gold |
+| Bổ sung | `/trends/reviews?category_id=&window=week\|28d` | Số review và độ phủ AI theo kỳ | Gold |
+| Bổ sung | `/trends/aspects?category_id=&aspect_id=&window=week\|28d` | Lượt nhắc, lượt chê, tỷ lệ chê theo kỳ | Gold |
+| Bổ sung | `/taxonomy` | Tên hiển thị của ngành hàng, khía cạnh và khía cạnh áp dụng | `dim_*` |
+
+Các dòng "Bổ sung" và các field mới (`category_id`, `pending_count`, `error_count` trong `/overview`;
+`product_name`, `category_id` trong `/products/{uid}/aspects`) chỉ thêm vào, không đổi field cũ. Cần báo R1–R3 để
+cập nhật sheet `08_API_Contract`.
 
 ### Định dạng response
 
@@ -465,7 +522,7 @@ Workflow `.github/workflows/ci-cd.yml` chạy trên mọi Pull Request và mọi
 | `Backend · lint + test (SQLite)` | `ruff`, toàn bộ test trên SQLite |
 | `Backend · migration + test (PostgreSQL 16)` | Chạy migration và seed hai lần (kiểm tra không nhân bản dữ liệu), toàn bộ test trên PostgreSQL |
 | `Docker image · build + smoke test` | Build image giống Render, chạy với biến `PORT`, gọi thử các endpoint chính |
-| `Frontend · lint + test + build` | Tự bật khi có `frontend/package.json` |
+| `Frontend · lint + test + build` | `npm ci`, `npm test`, `npm run build` (kiểm tra kiểu TypeScript) trong `frontend/` |
 | `CI passed` | Chạy sau cùng; chỉ đạt khi **tất cả** job trên đều đạt. Đây là check duy nhất cần bắt buộc |
 
 ### Chặn merge khi CI chưa đạt

@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
 from core.errors import register_exception_handlers
-from routers import alerts, aspects, health, overview, products, reviews, system
+from routers import alerts, aspects, health, overview, products, reviews, system, taxonomy, trends
 
 logging.basicConfig(level=logging.INFO)
 
@@ -28,7 +28,7 @@ app.add_middleware(
 
 register_exception_handlers(app)
 
-for module in (health, overview, aspects, products, reviews, alerts, system):
+for module in (health, overview, trends, aspects, products, reviews, alerts, taxonomy, system):
     app.include_router(module.router, prefix=settings.API_PREFIX)
 
 

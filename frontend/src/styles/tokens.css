@@ -1,0 +1,54 @@
+/*
+ * Design tokens theo phong cách Metabase (tham khảo bảng màu mã nguồn mở của Metabase:
+ * frontend/src/metabase/ui/colors). Chỉ dùng biến ở đây, không viết mã màu rời trong component.
+ */
+:root {
+  --mb-brand: #509ee3;
+  --mb-brand-hover: #6eafe8;
+  --mb-brand-strong: #3b75a8;
+  --mb-brand-bg: rgba(80, 158, 227, 0.1);
+  --mb-brand-bg-hover: rgba(80, 158, 227, 0.07);
+
+  --mb-text-primary: #303d46;
+  --mb-text-secondary: #656f76;
+  --mb-text-tertiary: #939a9f;
+  --mb-text-white: #ffffff;
+
+  --mb-border: #dcdfe0;
+  --mb-border-subtle: #ebedee;
+
+  --mb-bg: #ffffff;
+  --mb-bg-page: #f9f9fa;
+  --mb-bg-tertiary: #f2f2f3;
+
+  /* Bộ lọc của Metabase dùng tông tím riêng để phân biệt với nút thường */
+  --mb-filter: #7172ad;
+  --mb-filter-bg: rgba(113, 114, 173, 0.1);
+
+  --mb-success: #75a93d;
+  --mb-success-bg: rgba(136, 191, 77, 0.16);
+  --mb-danger: #e3595e;
+  --mb-danger-bg: rgba(239, 140, 140, 0.2);
+  --mb-warning: #e67d2d;
+  --mb-warning-bg: rgba(242, 168, 111, 0.2);
+  --mb-neutral-bg: #f2f2f3;
+
+  /* 8 màu biểu đồ mặc định của Metabase */
+  --mb-accent0: #509ee3;
+  --mb-accent1: #88bf4d;
+  --mb-accent2: #a989c5;
+  --mb-accent3: #ef8c8c;
+  --mb-accent4: #f9d45c;
+  --mb-accent5: #f2a86f;
+  --mb-accent6: #98d9d9;
+  --mb-accent7: #7172ad;
+
+  --mb-shadow-xs: 0 1px 3px 0 rgba(0, 0, 0, 0.07);
+  --mb-shadow-md: 0 4px 20px rgba(0, 0, 0, 0.1);
+  --mb-radius: 8px;
+  --mb-radius-sm: 6px;
+
+  --mb-font: 'Lato', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mb-appbar-height: 52px;
+  --mb-sidebar-width: 264px;
+}
