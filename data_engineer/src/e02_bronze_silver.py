@@ -23,12 +23,16 @@ VN_TZ = timezone(timedelta(hours=7))
 
 
 def configure_windows_hadoop() -> None:
-    """Tự động trỏ HADOOP_HOME trên Windows nếu có sẵn C:\\hadoop\\bin\\winutils.exe."""
-    if os.name == "nt" and not os.environ.get("HADOOP_HOME"):
-        default_home = Path(r"C:\hadoop")
-        if (default_home / "bin" / "winutils.exe").exists():
-            os.environ["HADOOP_HOME"] = str(default_home)
-            os.environ["PATH"] = f"{default_home / 'bin'};{os.environ.get('PATH', '')}"
+    """Ensure HADOOP_HOME and bin (winutils.exe + hadoop.dll) are in PATH on Windows."""
+    if os.name != "nt":
+        return
+    hadoop_home = Path(os.environ.get("HADOOP_HOME") or r"C:\hadoop")
+    hadoop_bin = hadoop_home / "bin"
+    if (hadoop_bin / "winutils.exe").exists():
+        os.environ["HADOOP_HOME"] = str(hadoop_home)
+        bin_str = str(hadoop_bin)
+        if bin_str.lower() not in os.environ.get("PATH", "").lower():
+            os.environ["PATH"] = f"{bin_str};{os.environ.get('PATH', '')}"
 
 
 def get_spark(app_name: str = "AnkerSellerIntelligence-E02", enable_kafka: bool = False) -> SparkSession:
