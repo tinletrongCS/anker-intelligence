@@ -47,7 +47,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Trên màn hình hẹp, sidebar tự đóng khi chuyển trang
   useEffect(() => {
     if (isNarrow()) setSidebarOpen(false);
-  }, [location.pathname]);
+  }, [location.key]);
 
   // Ctrl+K (hoặc ⌘K) để tìm kiếm, giống Metabase
   useEffect(() => {
@@ -135,9 +135,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                 ))}
               </div>
             ))}
-            <div className="sidebar-footer">
-              {freshness.data ? `${freshness.data.pending_count} đánh giá đang chờ AI` : 'Đang tải trạng thái dữ liệu…'}
-            </div>
+            {freshness.data ? (
+              <Link className="sidebar-footer" to="/reviews?status=pending">
+                {freshness.data.pending_count} đánh giá đang chờ AI
+              </Link>
+            ) : (
+              <span className="sidebar-footer">Đang tải trạng thái dữ liệu…</span>
+            )}
           </nav>
           <main className="main" id="main">
             {children}
