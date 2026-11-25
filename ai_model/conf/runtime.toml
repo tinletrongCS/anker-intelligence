@@ -1,0 +1,45 @@
+# Cấu hình runtime của AI Core, đọc bởi src/settings.py.
+# Giá trị riêng từng máy (URL server, tên model, API key) ghi đè bằng biến môi trường, không sửa file này:
+#   ABSA_CONF=<đường dẫn runtime.toml khác>   ABSA_LLM_BASE_URL   ABSA_LLM_MODEL   ABSA_LLM_API_KEY
+
+# Một prediction_set = model + prompt + taxonomy (bảng prediction_set, 001_init.sql:85-92).
+# Đổi bất kỳ thành phần nào thì đổi luôn id. Chưa đăng ký vào DB.
+[prediction_set]
+id = "qwen35_2b_prompt_v1"
+model_name = "Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc"
+prompt_version = "prompt_v1"      # phải trùng src/prompt.py PROMPT_VERSION
+taxonomy_version = "taxonomy_v1"  # phải trùng taxonomy_version trong file taxonomy
+
+[taxonomy]
+path = "taxonomy_v1.json"  # tương đối với thư mục chứa file này
+
+# Endpoint OpenAI-compatible của vLLM serve (B1/B2 chưa chạy)
+[llm]
+base_url = "http://127.0.0.1:8000"  # không có /v1
+model = "qwen3.5-2b"                # = --served-model-name
+timeout_s = 60.0
+temperature = 0.0                   # greedy, để kết quả tái lập được
+max_attempts = 3                    # tổng số lần gọi khi lỗi tạm thời (timeout, 429, 5xx)
+backoff_s = 1.0
+backoff_max_s = 8.0
+
+[core]
+max_chars = 1500                # độ dài text tối đa đưa vào prompt (cắt có ghi cờ)
+max_tokens = 384                # giới hạn output của model
+length_retry_max_tokens = 768   # finish_reason=length: thử lại đúng một lần với giới hạn này
+
+# Tham số `vllm serve` cho scripts/serve_vllm.sh (baseline S1). served-model-name = llm.model,
+# host/port phải khớp llm.base_url. Thử một biến bằng ABSA_SERVE_<KEY>, vd. ABSA_SERVE_ENFORCE_EAGER=false.
+[serve]
+model_dir = "weights/Qwen3.5-2B"  # tương đối với ai_model/; có MANIFEST.json do `python -m scripts.download_weights` ghi
+host = "127.0.0.1"
+port = 8000
+dtype = "bfloat16"
+max_model_len = 2048
+max_num_batched_tokens = 2048
+max_num_seqs = 1
+gpu_memory_utilization = 0.80
+enforce_eager = true             # S1: tắt CUDA Graph; S2 thử false
+quantization = "none"            # F2: fp8_per_tensor; F3: bitsandbytes (cần plugin, chưa duyệt)
+language_model_only = true       # khóa: text-only
+enable_thinking = false          # khóa: non-thinking

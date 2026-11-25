@@ -1,2 +1,5 @@
 agents/
 weights/
+datasets/
+.ruff_cache/
+externals/

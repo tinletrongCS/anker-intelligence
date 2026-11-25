@@ -1,0 +1,197 @@
+[serve_vllm] /home/dikhang_hcmut/miniconda3/envs/absa-cu129-probe/bin/vllm [serve_vllm] serve [serve_vllm] /mnt/e/Development/Project/ABSA_BI/anker-intelligence/ai_model/weights/Qwen3.5-2B [serve_vllm] --served-model-name [serve_vllm] qwen3.5-2b [serve_vllm] --host [serve_vllm] 127.0.0.1 [serve_vllm] --port [serve_vllm] 8000 [serve_vllm] --dtype [serve_vllm] bfloat16 [serve_vllm] --max-model-len [serve_vllm] 2048 [serve_vllm] --max-num-batched-tokens [serve_vllm] 2048 [serve_vllm] --max-num-seqs [serve_vllm] 1 [serve_vllm] --gpu-memory-utilization [serve_vllm] 0.8 [serve_vllm] --enforce-eager [serve_vllm] --language-model-only [serve_vllm] --default-chat-template-kwargs [serve_vllm] \{\"enable_thinking\":\ false\} [serve_vllm] --tensor-parallel-size [serve_vllm] 1 [serve_vllm] --cpu-offload-gb [serve_vllm] 0 
+FlashInfer kernels are disabled: flashinfer-cubin is not installed and nvcc (CUDA_HOME, CUDA_PATH, PATH or /usr/local/cuda) or ninja (PATH) is missing. Set CUDA_HOME to a CUDA toolkit and put ninja on PATH, or run `vllm download-kernels`.
+(APIServer pid=30043) INFO 11-22 22:34:06 [api_utils.py:347] 
+(APIServer pid=30043) INFO 11-22 22:34:06 [api_utils.py:347]        █     █     █▄   ▄█
+(APIServer pid=30043) INFO 11-22 22:34:06 [api_utils.py:347]  ▄▄ ▄█ █     █     █ ▀▄▀ █  version 0.32.0
+(APIServer pid=30043) INFO 11-22 22:34:06 [api_utils.py:347]   █▄█▀ █     █     █     █  model   /mnt/e/Development/Project/ABSA_BI/anker-intelligence/ai_model/weights/Qwen3.5-2B
+(APIServer pid=30043) INFO 11-22 22:34:06 [api_utils.py:347]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀
+(APIServer pid=30043) INFO 11-22 22:34:06 [api_utils.py:347] 
+(APIServer pid=30043) INFO 11-22 22:34:06 [api_utils.py:286] non-default args: {'model_tag': '/mnt/e/Development/Project/ABSA_BI/anker-intelligence/ai_model/weights/Qwen3.5-2B', 'default_chat_template_kwargs': {'enable_thinking': False}, 'host': '127.0.0.1', 'model': '/mnt/e/Development/Project/ABSA_BI/anker-intelligence/ai_model/weights/Qwen3.5-2B', 'dtype': 'bfloat16', 'max_model_len': 2048, 'enforce_eager': True, 'served_model_name': ['qwen3.5-2b'], 'gpu_memory_utilization': 0.8, 'language_model_only': True, 'max_num_batched_tokens': 2048, 'max_num_seqs': 1}
+(APIServer pid=30043) INFO 11-22 22:34:06 [model.py:733] Resolved architecture: Qwen3_5ForConditionalGeneration
+(APIServer pid=30043) INFO 11-22 22:34:06 [model.py:2152] Using max model len 2048
+(APIServer pid=30043) INFO 11-22 22:34:07 [model.py:951] All limits of multimodal modalities supported by the model are set to 0, running in text-only mode.
+(APIServer pid=30043) INFO 11-22 22:34:07 [model.py:1008] Disabled mm_prefix attention mode because multimodal inputs are configuration-disabled. Attention backends without mm_prefix support may now be selected.
+(APIServer pid=30043) INFO 11-22 22:34:07 [config.py:688] Mamba cache mode is set to 'align' for Qwen3_5ForConditionalGeneration by default when prefix caching is enabled
+(APIServer pid=30043) WARNING 11-22 22:34:07 [vllm.py:1703] Enforce eager set, disabling torch.compile, CUDAGraphs, and JIT kernel warmup. This is equivalent to setting -cc.mode=none -cc.cudagraph_mode=none and --kernel_config.enable_jit_warmup=False
+(APIServer pid=30043) WARNING 11-22 22:34:07 [vllm.py:1727] Inductor compilation was disabled by user settings, optimizations settings that are only active during inductor compilation will be ignored.
+(APIServer pid=30043) INFO 11-22 22:34:07 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native'])
+(APIServer pid=30043) INFO 11-22 22:34:07 [vllm.py:1929] Cudagraph is disabled under eager mode
+(APIServer pid=30043) INFO 11-22 22:34:07 [compilation.py:317] Enabled custom fusions: norm_quant, act_quant
+(EngineCore pid=30413) INFO 11-22 22:34:14 [core.py:133] Initializing a V1 LLM engine (v0.32.0) with config: model='/mnt/e/Development/Project/ABSA_BI/anker-intelligence/ai_model/weights/Qwen3.5-2B', speculative_config=None, tokenizer='/mnt/e/Development/Project/ABSA_BI/anker-intelligence/ai_model/weights/Qwen3.5-2B', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.bfloat16, max_seq_len=2048, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=None, quantization_config=None, enforce_eager=True, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=qwen3.5-2b, enable_prefix_caching=True, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.NONE: 0>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['all'], 'ir_enable_torch_wrap': False, 'splitting_ops': [], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [2048], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.NONE: 0>, 'cudagraph_num_of_warmups': 0, 'cudagraph_capture_sizes': [], 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': True, 'fuse_act_quant': True, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 0, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_rocm_segmented_attn_autotune=False, enable_cutedsl_warmup=True, enable_jit_warmup=False, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None)
+(EngineCore pid=30413) WARNING 11-22 22:34:14 [flashinfer.py:99] FlashInfer kernels are disabled: flashinfer-cubin is not installed and nvcc (CUDA_HOME, CUDA_PATH, PATH or /usr/local/cuda) or ninja (PATH) is missing. Set CUDA_HOME to a CUDA toolkit and put ninja on PATH, or run `vllm download-kernels`.
+(EngineCore pid=30413) INFO 11-22 22:34:15 [parallel_state.py:1906] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_85301c5dc0d94cc284fa735831e8f16b backend=nccl
+(EngineCore pid=30413) INFO 11-22 22:34:15 [parallel_state.py:2350] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank N/A, EPLB rank N/A
+(EngineCore pid=30413) INFO 11-22 22:34:15 [gpu_worker.py:518] Using V2 Model Runner
+(EngineCore pid=30413) WARNING 11-22 22:34:15 [buffer_utils.py:47] Pinned memory is not available on this platform; falling back to device memory for UVA buffers.
+(EngineCore pid=30413) INFO 11-22 22:34:16 [model_runner.py:392] Loading model from scratch...
+(EngineCore pid=30413) INFO 11-22 22:34:16 [cuda.py:565] Using backend AttentionBackendEnum.FLASH_ATTN for vit attention
+(EngineCore pid=30413) INFO 11-22 22:34:16 [mm_encoder_attention.py:372] Using AttentionBackendEnum.FLASH_ATTN for MMEncoderAttention.
+(EngineCore pid=30413) INFO 11-22 22:34:16 [qwen_gdn_linear_attn.py:221] Using Triton/FLA GDN prefill kernel (requested=auto, head_k_dim=128).
+(EngineCore pid=30413) INFO 11-22 22:34:17 [cuda.py:506] Using FLASH_ATTN attention backend out of potential backends: ['FLASH_ATTN', 'FLASHINFER', 'TRITON_ATTN', 'FLEX_ATTENTION'].
+(EngineCore pid=30413) INFO 11-22 22:34:17 [flash_attn.py:1117] Using FlashAttention version 2
+(EngineCore pid=30413) INFO 11-22 22:34:18 [base_loader.py:82] Initializing model took 2.013665 seconds
+(EngineCore pid=30413) INFO 11-22 22:34:18 [weight_utils.py:1108] Filesystem type for checkpoints: 9P. Checkpoint size: 4.24 GiB. Available RAM: 5.67 GiB.
+(EngineCore pid=30413) INFO 11-22 22:34:18 [weight_utils.py:1131] Auto-prefetch is disabled because the filesystem (9P) is not a recognized network FS (NFS/Lustre). If you want to force prefetching, start vLLM with --safetensors-load-strategy=prefetch.
+Loading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]
+(EngineCore pid=30413) WARNING 11-22 22:34:27 [utils.py:333] Attempted to load weight layers.0.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:28 [utils.py:333] Attempted to load weight layers.1.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:29 [utils.py:333] Attempted to load weight layers.10.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:31 [utils.py:333] Attempted to load weight layers.12.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:32 [utils.py:333] Attempted to load weight layers.13.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:33 [utils.py:333] Attempted to load weight layers.14.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:35 [utils.py:333] Attempted to load weight layers.16.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:36 [utils.py:333] Attempted to load weight layers.17.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:37 [utils.py:333] Attempted to load weight layers.18.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:39 [utils.py:333] Attempted to load weight layers.2.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:40 [utils.py:333] Attempted to load weight layers.20.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:41 [utils.py:333] Attempted to load weight layers.21.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:42 [utils.py:333] Attempted to load weight layers.22.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:44 [utils.py:333] Attempted to load weight layers.4.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:45 [utils.py:333] Attempted to load weight layers.5.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:46 [utils.py:333] Attempted to load weight layers.6.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:48 [utils.py:333] Attempted to load weight layers.8.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=30413) WARNING 11-22 22:34:49 [utils.py:333] Attempted to load weight layers.9.linear_attn.norm.weight with dtype torch.float32 into parameter with dtype torch.bfloat16
+Loading safetensors checkpoint shards: 100% Completed | 1/1 [00:31<00:00, 31.62s/it]
+Loading safetensors checkpoint shards: 100% Completed | 1/1 [00:31<00:00, 31.62s/it]
+
+(EngineCore pid=30413) INFO 11-22 22:34:49 [default_loader.py:501] Loading weights took 31.77 seconds
+(EngineCore pid=30413) INFO 11-22 22:34:50 [model_runner.py:424] Model loading took 3.56 GiB memory and 34.791178 seconds
+(EngineCore pid=30413) INFO 11-22 22:34:50 [topk_topp_sampler.py:124] Using FlashInfer for top-p & top-k sampling.
+(EngineCore pid=30413) INFO 11-22 22:34:50 [torch_utils.py:295] Reducing Torch threads from 6 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override.
+(EngineCore pid=30413) INFO 11-22 22:34:50 [interface.py:1096] Setting attention block size to 544 tokens to ensure that attention page size is >= mamba page size.
+(EngineCore pid=30413) INFO 11-22 22:34:50 [interface.py:1120] Padding mamba page size by 2.64% to ensure that mamba page size and attention page size are exactly equal.
+(EngineCore pid=30413) INFO 11-22 22:34:50 [utils.py:347] Using LBNHC KV cache layout.
+(EngineCore pid=30413) INFO 11-22 22:34:52 [gpu_worker.py:759] Available KV cache memory: 1.02 GiB
+(EngineCore pid=30413) INFO 11-22 22:34:52 [kv_cache_utils.py:2327] GPU KV cache size: 33,382 tokens, Maximum concurrency for 2,048 tokens per request: 16.30x
+(EngineCore pid=30413) INFO 11-22 22:34:52 [kv_cache_utils.py:853] kv cache group sizes (544, 544, 544, 544)
+(EngineCore pid=30413) INFO 11-22 22:34:52 [kv_cache_utils.py:854] kv lcm block sizes 544
+<frozen importlib._bootstrap_external>:1241: FutureWarning: The cuda.cudart module is deprecated and will be removed in a future release, please switch to use the cuda.bindings.runtime module instead.
+<frozen importlib._bootstrap_external>:1241: FutureWarning: The cuda.nvrtc module is deprecated and will be removed in a future release, please switch to use the cuda.bindings.nvrtc module instead.
+(EngineCore pid=30413) INFO 11-22 22:34:52 [qwen_triton_warmup.py:296] Warming up Qwen GDN Triton kernels for model_type=qwen3_5_text.
+(EngineCore pid=30413) INFO 11-22 22:34:52 [mamba_triton_warmup.py:42] Warmed Mamba batch_memcpy_kernel.
+(EngineCore pid=30413) INFO 11-22 22:34:52 [gpu_worker.py:1034] Free memory on device (4.96/6.0 GiB) on startup. Desired GPU memory utilization is (0.8, 4.8 GiB). Actual usage is 3.66 GiB for consumed memory (weights + non-torch), 0.12 GiB for peak activation, and 0.0 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=933650023` (0.87 GiB) to fit into requested memory, or `--kv-cache-memory=1104148480` (1.03 GiB) to fully utilize gpu memory. Current kv cache memory in use is 1.02 GiB.
+(EngineCore pid=30413) INFO 11-22 22:34:53 [core.py:402] init engine (profile, create kv cache, warmup model) took 2.30 s
+(EngineCore pid=30413) WARNING 11-22 22:34:53 [vllm.py:1703] Enforce eager set, disabling torch.compile, CUDAGraphs, and JIT kernel warmup. This is equivalent to setting -cc.mode=none -cc.cudagraph_mode=none and --kernel_config.enable_jit_warmup=False
+(EngineCore pid=30413) WARNING 11-22 22:34:53 [vllm.py:1727] Inductor compilation was disabled by user settings, optimizations settings that are only active during inductor compilation will be ignored.
+(EngineCore pid=30413) INFO 11-22 22:34:53 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native'])
+(EngineCore pid=30413) INFO 11-22 22:34:53 [vllm.py:1929] Cudagraph is disabled under eager mode
+(EngineCore pid=30413) INFO 11-22 22:34:53 [compilation.py:317] Enabled custom fusions: norm_quant, act_quant
+(APIServer pid=30043) INFO 11-22 22:34:53 [entry.py:136] Supported tasks: ['generate']
+(APIServer pid=30043) INFO 11-22 22:34:53 [factories.py:89] Scale-out endpoints are disabled. Restart vllm serve with --enable-scale-out to enable them.
+(APIServer pid=30043) INFO 11-22 22:34:54 [hf.py:648] Detected the chat template content format to be 'openai'. You can set `--chat-template-content-format` to override this.
+(APIServer pid=30043) WARNING 11-22 22:34:54 [serving.py:262] The chat template requires system-first ordering, so inline system messages in /v1/messages requests (e.g. Claude Code's per-turn reminders) are merged into the leading system prompt. Each new one changes the prompt prefix, so the rest of the conversation misses the prefix cache. Pass a --chat-template that accepts non-leading system messages to avoid this.
+(APIServer pid=30043) INFO 11-22 22:34:54 [entry.py:140] Starting vLLM server on http://127.0.0.1:8000
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:186] Available routes are:
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /openapi.json, Methods: HEAD, GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /docs, Methods: HEAD, GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /docs/oauth2-redirect, Methods: HEAD, GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /redoc, Methods: HEAD, GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /load, Methods: GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /version, Methods: GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /kv_event_sources, Methods: GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /health, Methods: GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /metrics, Methods: GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /tokenize, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /detokenize, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/models, Methods: GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/systemone, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /ping, Methods: GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /ping, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /invocations, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/chat/completions, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/chat/completions/batch, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/responses, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/responses/{response_id}, Methods: GET
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/responses/{response_id}/cancel, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/completions, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/messages, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/messages/count_tokens, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /generative_scoring, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /scale_elastic_ep, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /is_scaling_elastic_ep, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/chat/completions/render, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/messages/render, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/completions/render, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/responses/render, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/chat/completions/derender, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /v1/completions/derender, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /inference/v1/generate, Methods: POST
+(APIServer pid=30043) INFO 11-22 22:34:54 [launcher.py:195] Route: /inference/v1/abort_requests, Methods: POST
+INFO:     Started server process [30043]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     127.0.0.1:33022 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+(APIServer pid=30043) INFO 11-22 22:35:04 [loggers.py:335] Engine 000: Avg prompt throughput: 76.5 tokens/s, Avg generation throughput: 19.4 tokens/s, Running: 1 reqs, Waiting: 0 reqs, GPU KV cache usage: 3.1%, Prefix cache hit rate: 83.1%
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+(APIServer pid=30043) INFO 11-22 22:35:14 [loggers.py:335] Engine 000: Avg prompt throughput: 286.6 tokens/s, Avg generation throughput: 29.3 tokens/s, Running: 1 reqs, Waiting: 0 reqs, GPU KV cache usage: 3.1%, Prefix cache hit rate: 63.5%
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+(APIServer pid=30043) INFO 11-22 22:35:24 [loggers.py:335] Engine 000: Avg prompt throughput: 219.3 tokens/s, Avg generation throughput: 29.0 tokens/s, Running: 1 reqs, Waiting: 0 reqs, GPU KV cache usage: 3.1%, Prefix cache hit rate: 62.2%
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+(APIServer pid=30043) INFO 11-22 22:35:34 [loggers.py:335] Engine 000: Avg prompt throughput: 102.3 tokens/s, Avg generation throughput: 28.7 tokens/s, Running: 1 reqs, Waiting: 0 reqs, GPU KV cache usage: 3.1%, Prefix cache hit rate: 66.1%
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33022 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+(APIServer pid=30043) INFO 11-22 22:35:39 [launcher.py:254] [shutdown] API server: shutdown triggered
+(APIServer pid=30043) INFO 11-22 22:35:39 [launcher.py:270] [shutdown] API server: stopping engine client mode=abort timeout=0s
+(APIServer pid=30043) INFO 11-22 22:35:39 [core_client.py:770] [shutdown] MPClient: start timeout=0s
+(APIServer pid=30043) INFO 11-22 22:35:39 [core_client.py:772] [shutdown] MPClient: stopping engine manager
+(APIServer pid=30043) INFO 11-22 22:35:39 [utils.py:628] [shutdown] Process manager: send sigterm to process EngineCore
+(APIServer pid=30043) WARNING 11-22 22:35:39 [utils.py:648] [shutdown] Process manager: force killing remaining processes count=1
+(APIServer pid=30043) WARNING 11-22 22:35:39 [utils.py:653] [shutdown] Process manager: force killing remaining process EngineCore pid 30413
+(EngineCore pid=30413) INFO 11-22 22:35:39 [core.py:1454] [shutdown] EngineCore: trigger received signal=SIGINT
+(EngineCore pid=30413) INFO 11-22 22:35:39 [core.py:1454] [shutdown] EngineCore: trigger received signal=SIGTERM
+(EngineCore pid=30413) INFO 11-22 22:35:39 [core.py:1635] [shutdown] EngineCore: start mode=abort timeout=0s
+(EngineCore pid=30413) INFO 11-22 22:35:39 [core.py:1666] [shutdown] EngineCore: request processing complete; starting resource teardown
+(EngineCore pid=30413) INFO 11-22 22:35:39 [core.py:1499] [shutdown] EngineCore: exiting busy loop
+(APIServer pid=30043) INFO 11-22 22:35:39 [core_client.py:774] [shutdown] MPClient: engine manager stopped
+(APIServer pid=30043) INFO 11-22 22:35:39 [core_client.py:775] [shutdown] MPClient: cleaning up background resources
+(APIServer pid=30043) INFO 11-22 22:35:39 [core_client.py:777] [shutdown] MPClient: complete
+(APIServer pid=30043) ERROR 11-22 22:35:39 [async_llm.py:906] AsyncLLM output_handler failed.
+(APIServer pid=30043) ERROR 11-22 22:35:39 [async_llm.py:906] Traceback (most recent call last):
+(APIServer pid=30043) ERROR 11-22 22:35:39 [async_llm.py:906]   File "/home/dikhang_hcmut/miniconda3/envs/absa-cu129-probe/lib/python3.11/site-packages/vllm/v1/engine/async_llm.py", line 849, in output_handler
+(APIServer pid=30043) ERROR 11-22 22:35:39 [async_llm.py:906]     outputs = await engine_core.get_output_async()
+(APIServer pid=30043) ERROR 11-22 22:35:39 [async_llm.py:906]               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=30043) ERROR 11-22 22:35:39 [async_llm.py:906]   File "/home/dikhang_hcmut/miniconda3/envs/absa-cu129-probe/lib/python3.11/site-packages/vllm/v1/engine/core_client.py", line 1235, in get_output_async
+(APIServer pid=30043) ERROR 11-22 22:35:39 [async_llm.py:906]     raise self._format_exception(outputs) from None
+(APIServer pid=30043) ERROR 11-22 22:35:39 [async_llm.py:906] vllm.v1.engine.exceptions.EngineDeadError: EngineCore encountered an issue. See stack trace (above) for the root cause.
+(APIServer pid=30043) INFO 11-22 22:35:39 [launcher.py:279] [shutdown] API server: engine client stopped
+(APIServer pid=30043) INFO 11-22 22:35:39 [launcher.py:282] [shutdown] API server: signalling HTTP server shutdown
+(APIServer pid=30043) INFO 11-22 22:35:39 [launcher.py:304] [shutdown] API server: shutting down FastAPI HTTP server
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+/home/dikhang_hcmut/miniconda3/envs/absa-cu129-probe/lib/python3.11/multiprocessing/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be 1 leaked semaphore objects to clean up at shutdown
+  warnings.warn('resource_tracker: There appear to be %d '

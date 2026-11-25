@@ -1,0 +1,89 @@
+{
+  "taxonomy_version": "taxonomy_v1",
+  "status": "draft",
+  "source": "aspect_id, display_name, description và ma trận áp dụng lấy nguyên từ backend/scripts/fixtures/seed_data.py (ASPECTS, APPLICABLE). Trường definition là hướng dẫn cho prompt/gán nhãn, chờ duyệt trong guideline M02.",
+  "aspects": [
+    {
+      "aspect_id": "charging_speed",
+      "display_name": "Tốc độ sạc",
+      "description": "Nhận xét về sạc nhanh/chậm",
+      "definition": "Tốc độ sạc hoặc nạp: sạc nhanh, sạc chậm, bao lâu thì đầy, có nhận sạc nhanh hay không. Không gồm dung lượng pin."
+    },
+    {
+      "aspect_id": "thermal_behavior",
+      "display_name": "Nhiệt độ khi dùng",
+      "description": "Nóng, ấm khi sạc hoặc sử dụng",
+      "definition": "Nhiệt độ của sản phẩm khi sạc hoặc khi dùng: nóng, ấm, mát, quá nóng, tự ngắt vì nóng."
+    },
+    {
+      "aspect_id": "build_quality",
+      "display_name": "Chất lượng hoàn thiện",
+      "description": "Vỏ, chất liệu, kích thước, trọng lượng",
+      "definition": "Hoàn thiện và đặc điểm vật lý của sản phẩm: vỏ, chất liệu, độ chắc chắn, kích thước, độ dài dây, trọng lượng, ngoại hình. Hỏng hóc xuất hiện sau một thời gian dùng thuộc durability."
+    },
+    {
+      "aspect_id": "durability",
+      "display_name": "Độ bền",
+      "description": "Hỏng, gãy, chai pin sau thời gian dùng",
+      "definition": "Độ bền theo thời gian sử dụng: hỏng, gãy, đứt, chai pin, xuống cấp sau một thời gian; hoặc vẫn dùng tốt sau thời gian dài."
+    },
+    {
+      "aspect_id": "compatibility",
+      "display_name": "Tương thích thiết bị",
+      "description": "Dùng được với điện thoại/laptop nào",
+      "definition": "Mức tương thích với thiết bị hoặc chuẩn cụ thể: dùng được hay không với điện thoại, laptop, máy tính bảng, loại cổng hoặc chuẩn sạc."
+    },
+    {
+      "aspect_id": "battery_capacity",
+      "display_name": "Dung lượng pin",
+      "description": "Pin trâu, sạc được bao nhiêu lần",
+      "definition": "Dung lượng pin hoặc thời lượng dùng: pin trâu, sạc đầy được bao nhiêu lần, dung lượng thực tế so với quảng cáo, dùng được bao lâu."
+    },
+    {
+      "aspect_id": "sound_quality",
+      "display_name": "Chất lượng âm thanh",
+      "description": "Âm bass/treble, chống ồn",
+      "definition": "Chất lượng âm thanh: bass, treble, độ rõ, âm lượng, chống ồn."
+    },
+    {
+      "aspect_id": "connectivity",
+      "display_name": "Kết nối Bluetooth",
+      "description": "Kết nối nhanh, chập chờn, mất kết nối",
+      "definition": "Kết nối không dây Bluetooth: ghép đôi, kết nối nhanh hay chậm, chập chờn, mất kết nối."
+    },
+    {
+      "aspect_id": "comfort",
+      "display_name": "Độ thoải mái khi đeo",
+      "description": "Đau tai, êm tai",
+      "definition": "Cảm giác khi đeo: êm tai, đau tai, vừa hay lỏng, đeo lâu có mỏi không."
+    },
+    {
+      "aspect_id": "price_value",
+      "display_name": "Giá trị so với giá tiền",
+      "description": "Đắt, rẻ, đáng tiền",
+      "definition": "Giá bán hoặc giá trị so với số tiền bỏ ra: đắt, rẻ, đáng tiền, hợp lý so với giá."
+    }
+  ],
+  "categories": {
+    "charger": ["charging_speed", "thermal_behavior", "build_quality", "durability", "compatibility", "price_value"],
+    "cable": ["charging_speed", "build_quality", "durability", "compatibility", "price_value"],
+    "power_bank": [
+      "charging_speed",
+      "thermal_behavior",
+      "build_quality",
+      "durability",
+      "compatibility",
+      "battery_capacity",
+      "price_value"
+    ],
+    "earphones": [
+      "build_quality",
+      "durability",
+      "battery_capacity",
+      "sound_quality",
+      "connectivity",
+      "comfort",
+      "price_value"
+    ]
+  }
+}
