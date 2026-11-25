@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ /app/
 COPY database/ /database/
+COPY docs/taxonomy_v2.json /docs/taxonomy_v2.json
 
 EXPOSE 8000
 

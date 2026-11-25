@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import models  # noqa: F401  (đăng ký các bảng vào Base.metadata)
-from core.config import normalize_database_url
+from core.config import normalize_database_url, settings
 from database import Base, get_db
 from main import app
 from scripts.fixtures.seed_data import seed_database
@@ -31,6 +31,10 @@ def _create_test_engine():
         return engine
     engine = create_engine("sqlite+pysqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        for name in ("002_reference_data.sql", "004_taxonomy_v2.sql"):
+            sql = (settings.MIGRATIONS_DIR / name).read_text(encoding="utf-8")
+            conn.connection.driver_connection.executescript(sql)
     return engine
 
 

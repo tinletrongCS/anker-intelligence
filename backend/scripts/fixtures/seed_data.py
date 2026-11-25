@@ -1,6 +1,6 @@
 """Dữ liệu MINH HỌA cho dev/test. Tên sản phẩm, review và nhãn AI đều là dữ liệu giả lập.
 
-- Taxonomy ở đây chỉ là bản nháp để giao diện có nhãn; taxonomy chính thức do R3 làm (M02).
+- Các nhãn minh họa tuân theo taxonomy AI v2 đã nạp bằng migration 004.
 - Nhãn AI được viết tay, không phải output của model.
 - review_key đều có tiền tố "seed:" để scripts.seed không xóa nhầm dữ liệu thật.
 """
@@ -12,6 +12,7 @@ from typing import NamedTuple
 from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.orm import Session
 
+from core.taxonomy import CATEGORY_ASPECTS, TAXONOMY_VERSION
 from core.timeutils import ICT, utc_now
 from models import (
     AbsaAspect,
@@ -19,7 +20,6 @@ from models import (
     Alert,
     Aspect,
     AspectApplicability,
-    Category,
     MartAspectWindow,
     MartReviewWindow,
     PipelineRun,
@@ -31,62 +31,19 @@ from models import (
 from scripts.fixtures.fake_gold import build_fake_gold
 
 SEED_KEY_PREFIX = "seed:"
-PREDICTION_SET_ID = "ps_seed_v1"
-TAXONOMY_VERSION = "taxonomy_seed_v1"
+PREDICTION_SET_ID = "ps_seed_v2"
+SEED_SETS = ("ps_seed_v1", PREDICTION_SET_ID)
 SEED_JOB_NAME = "seed_fixture"
 
-CATEGORIES = [
-    ("charger", "Củ sạc"),
-    ("cable", "Cáp sạc"),
-    ("power_bank", "Pin dự phòng"),
-    ("earphones", "Tai nghe"),
-]
-
-ASPECTS = [
-    ("charging_speed", "Tốc độ sạc", "Nhận xét về sạc nhanh/chậm"),
-    ("thermal_behavior", "Nhiệt độ khi dùng", "Nóng, ấm khi sạc hoặc sử dụng"),
-    ("build_quality", "Chất lượng hoàn thiện", "Vỏ, chất liệu, kích thước, trọng lượng"),
-    ("durability", "Độ bền", "Hỏng, gãy, chai pin sau thời gian dùng"),
-    ("compatibility", "Tương thích thiết bị", "Dùng được với điện thoại/laptop nào"),
-    ("battery_capacity", "Dung lượng pin", "Pin trâu, sạc được bao nhiêu lần"),
-    ("sound_quality", "Chất lượng âm thanh", "Âm bass/treble, chống ồn"),
-    ("connectivity", "Kết nối Bluetooth", "Kết nối nhanh, chập chờn, mất kết nối"),
-    ("comfort", "Độ thoải mái khi đeo", "Đau tai, êm tai"),
-    ("price_value", "Giá trị so với giá tiền", "Đắt, rẻ, đáng tiền"),
-]
-
-APPLICABLE = {
-    "charger": {"charging_speed", "thermal_behavior", "build_quality", "durability", "compatibility", "price_value"},
-    "cable": {"charging_speed", "build_quality", "durability", "compatibility", "price_value"},
-    "power_bank": {
-        "charging_speed",
-        "thermal_behavior",
-        "build_quality",
-        "durability",
-        "compatibility",
-        "battery_capacity",
-        "price_value",
-    },
-    "earphones": {
-        "build_quality",
-        "durability",
-        "battery_capacity",
-        "sound_quality",
-        "connectivity",
-        "comfort",
-        "price_value",
-    },
-}
-
 PRODUCTS = [
-    ("charger", "Củ sạc nhanh 20W (mẫu)"),
-    ("charger", "Củ sạc GaN 65W (mẫu)"),
+    ("wired_charger", "Củ sạc nhanh 20W (mẫu)"),
+    ("wired_charger", "Củ sạc GaN 65W (mẫu)"),
     ("cable", "Cáp USB-C 1m (mẫu)"),
     ("cable", "Cáp USB-C bọc dù 2m (mẫu)"),
     ("power_bank", "Pin dự phòng 10.000mAh (mẫu)"),
     ("power_bank", "Pin dự phòng 20.000mAh (mẫu)"),
-    ("earphones", "Tai nghe true wireless (mẫu)"),
-    ("earphones", "Tai nghe chống ồn (mẫu)"),
+    ("wireless_charger", "Đế sạc không dây (mẫu)"),
+    ("phone_case", "Ốp điện thoại trong suốt (mẫu)"),
 ]
 
 
@@ -151,7 +108,7 @@ REVIEWS = [
         4,
         "Hoàn thiện chắc chắn, chân cắm không lỏng.",
         "ok",
-        (("build_quality", P, "Hoàn thiện chắc chắn"),),
+        (("connector_fit", P, "chân cắm không lỏng"),),
     ),
     R(
         2,
@@ -189,7 +146,7 @@ REVIEWS = [
         "ok",
         (("compatibility", P, "Cắm vào Samsung nhận sạc nhanh"), ("price_value", P, "giá rẻ")),
     ),
-    R(3, "2026-11-19 10:15", 3, "Dây hơi ngắn so với mong đợi.", "ok", (("build_quality", N, "Dây hơi ngắn"),)),
+    R(3, "2026-11-19 10:15", 3, "Dây hơi ngắn so với mong đợi.", "ok", (("cable_length", N, "Dây hơi ngắn"),)),
     R(
         4,
         "2026-10-30 21:00",
@@ -240,7 +197,7 @@ REVIEWS = [
         4,
         "Pin to nhưng nặng.",
         "ok",
-        (("battery_capacity", P, "Pin to"), ("build_quality", N, "nặng")),
+        (("battery_capacity", P, "Pin to"), ("size_portability", N, "nặng")),
     ),
     R(
         6,
@@ -258,50 +215,22 @@ REVIEWS = [
         "ok",
         (("durability", N, "pin chai nhanh"), ("battery_capacity", N, "không giữ được lâu")),
     ),
-    R(6, "2026-11-18 11:05", 3, "Vỏ nhựa dễ trầy.", "ok", (("build_quality", N, "Vỏ nhựa dễ trầy"),)),
-    R(7, "2026-10-28 21:15", 5, "Âm thanh hay, bass chắc.", "ok", (("sound_quality", P, "Âm thanh hay"),)),
-    R(
-        7,
-        "2026-11-04 07:50",
-        4,
-        "Kết nối nhanh, đeo lâu hơi đau tai.",
-        "ok",
-        (("connectivity", P, "Kết nối nhanh"), ("comfort", N, "đeo lâu hơi đau tai")),
-    ),
-    R(7, "2026-11-11 18:00", 3, "Hay bị mất kết nối một bên.", "ok", (("connectivity", N, "mất kết nối một bên"),)),
-    R(
-        7,
-        "2026-11-16 12:40",
-        4,
-        "Pin dùng được cả ngày, âm thanh ổn so với giá.",
-        "ok",
-        (("battery_capacity", P, "Pin dùng được cả ngày"), ("sound_quality", P, "âm thanh ổn")),
-    ),
+    R(6, "2026-11-18 11:05", 3, "Pin nặng tay.", "ok", (("size_portability", N, "nặng tay"),)),
+    R(7, "2026-10-28 21:15", 5, "Sạc nhanh.", "ok", (("charging_speed", P, "Sạc nhanh"),)),
+    R(7, "2026-11-04 07:50", 4, "Đèn sáng quá khi ngủ.", "ok", (("indicator_light", N, "Đèn sáng quá"),)),
+    R(7, "2026-11-11 18:00", 3, "Đặt lệch là mất sạc.", "ok", (("placement_alignment", N, "Đặt lệch là mất sạc"),)),
+    R(7, "2026-11-16 12:40", 4, "Đế chạy êm.", "ok", (("noise", P, "chạy êm"),)),
     R(7, "2026-11-20 22:00", 5, "", "-"),
-    R(8, "2026-10-29 09:25", 5, "Chống ồn tốt, đi máy bay rất êm.", "ok", (("sound_quality", P, "Chống ồn tốt"),)),
-    R(
-        8,
-        "2026-11-08 15:00",
-        4,
-        "Đeo êm tai, âm hơi thiếu treble.",
-        "ok",
-        (("comfort", P, "Đeo êm tai"), ("sound_quality", N, "âm hơi thiếu treble")),
-    ),
-    R(
-        8,
-        "2026-11-15 20:30",
-        2,
-        "Bluetooth chập chờn khi kết nối laptop.",
-        "ok",
-        (("connectivity", N, "Bluetooth chập chờn"),),
-    ),
+    R(8, "2026-10-29 09:25", 5, "Viền bảo vệ camera tốt.", "ok", (("protection", P, "bảo vệ camera tốt"),)),
+    R(8, "2026-11-08 15:00", 4, "Ốp mỏng, cầm chắc tay.", "ok", (("grip_feel", P, "cầm chắc tay"),)),
+    R(8, "2026-11-15 20:30", 2, "Nút âm lượng khó bấm.", "ok", (("fit_cutouts", N, "Nút âm lượng khó bấm"),)),
     R(
         8,
         "2026-11-19 14:10",
         4,
-        "Âm thanh tốt nhưng giá cao.",
+        "Màu đẹp nhưng giá cao.",
         "ok",
-        (("sound_quality", P, "Âm thanh tốt"), ("price_value", N, "giá cao")),
+        (("appearance", P, "Màu đẹp"), ("price_value", N, "giá cao")),
     ),
 ]
 
@@ -329,8 +258,6 @@ BUSINESS_TABLES = [
     "review_revision",
     "review",
     "prediction_set",
-    "aspect_applicability",
-    "dim_aspect",
     "dim_product",
 ]
 
@@ -345,7 +272,7 @@ def _utc(dt: datetime) -> datetime:
 
 
 def clear_business_data(db: Session) -> None:
-    """Xóa dữ liệu nghiệp vụ, giữ schema_migrations và dim_category."""
+    """Xóa dữ liệu nghiệp vụ, giữ bảng tham chiếu và schema_migrations."""
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text(f"TRUNCATE {', '.join(BUSINESS_TABLES)} RESTART IDENTITY CASCADE"))
         return
@@ -363,10 +290,12 @@ def count_non_seed_rows(db: Session) -> dict[str, int]:
             select(func.count()).select_from(Product).where(Product.product_key.not_like(seed_like))
         ),
         "prediction_set": db.scalar(
-            select(func.count()).select_from(PredictionSet).where(PredictionSet.prediction_set_id != PREDICTION_SET_ID)
+            select(func.count()).select_from(PredictionSet).where(PredictionSet.prediction_set_id.not_in(SEED_SETS))
         ),
         "dim_aspect": db.scalar(
-            select(func.count()).select_from(Aspect).where(Aspect.taxonomy_version != TAXONOMY_VERSION)
+            select(func.count())
+            .select_from(Aspect)
+            .where(Aspect.taxonomy_version.not_in((TAXONOMY_VERSION, "taxonomy_seed_v1")))
         ),
         "pipeline_run": db.scalar(
             select(func.count()).select_from(PipelineRun).where(PipelineRun.job_name != SEED_JOB_NAME)
@@ -387,15 +316,13 @@ def clear_seed_data(db: Session) -> dict[str, int]:
     predictions = list(
         db.scalars(
             select(AbsaPrediction.prediction_id).where(
-                or_(AbsaPrediction.revision_id.in_(revisions), AbsaPrediction.prediction_set_id == PREDICTION_SET_ID)
+                or_(AbsaPrediction.revision_id.in_(revisions), AbsaPrediction.prediction_set_id.in_(SEED_SETS))
             )
         )
     )
 
     for model in (Alert, MartAspectWindow, MartReviewWindow):
-        db.execute(
-            delete(model).where(or_(model.prediction_set_id == PREDICTION_SET_ID, model.product_id.in_(products)))
-        )
+        db.execute(delete(model).where(or_(model.prediction_set_id.in_(SEED_SETS), model.product_id.in_(products))))
     db.execute(delete(PipelineRun).where(PipelineRun.job_name == SEED_JOB_NAME))
     db.execute(delete(AbsaAspect).where(AbsaAspect.prediction_id.in_(predictions)))
     db.execute(delete(AbsaPrediction).where(AbsaPrediction.prediction_id.in_(predictions)))
@@ -403,7 +330,7 @@ def clear_seed_data(db: Session) -> dict[str, int]:
     db.execute(delete(ReviewRevision).where(ReviewRevision.review_id.in_(reviews)))
     db.execute(delete(Review).where(Review.review_id.in_(reviews)))
     db.execute(delete(Product).where(Product.product_id.in_(products)))
-    db.execute(delete(PredictionSet).where(PredictionSet.prediction_set_id == PREDICTION_SET_ID))
+    db.execute(delete(PredictionSet).where(PredictionSet.prediction_set_id.in_(SEED_SETS)))
 
     # Aspect của taxonomy seed chỉ xóa khi dữ liệu thật không còn dùng tới
     in_use = (
@@ -413,7 +340,7 @@ def clear_seed_data(db: Session) -> dict[str, int]:
     )
     seed_aspects = [
         aspect_id
-        for aspect_id in db.scalars(select(Aspect.aspect_id).where(Aspect.taxonomy_version == TAXONOMY_VERSION))
+        for aspect_id in db.scalars(select(Aspect.aspect_id).where(Aspect.taxonomy_version == "taxonomy_seed_v1"))
         if aspect_id not in in_use
     ]
     db.execute(delete(AspectApplicability).where(AspectApplicability.aspect_id.in_(seed_aspects)))
@@ -451,7 +378,7 @@ def _add_prediction(db: Session, revision: ReviewRevision, category_id: str, sta
     db.flush()
     for aspect_id, sentiment, evidence in aspects if status == "ok" else ():
         # Kiểm tra fixture để không seed nhãn sai
-        assert aspect_id in APPLICABLE[category_id], f"{aspect_id} không áp dụng cho {category_id}"
+        assert aspect_id in CATEGORY_ASPECTS[category_id], f"{aspect_id} không áp dụng cho {category_id}"
         assert evidence in revision.text, f"evidence '{evidence}' không có trong review"
         db.add(
             AbsaAspect(
@@ -477,18 +404,6 @@ def _add_review(db: Session, n: int, product: Product, created: datetime) -> Rev
 
 
 def seed_database(db: Session) -> dict:
-    for category_id, name in CATEGORIES:
-        db.merge(Category(category_id=category_id, display_name=name))
-    for aspect_id, name, description in ASPECTS:
-        db.add(
-            Aspect(aspect_id=aspect_id, display_name=name, description=description, taxonomy_version=TAXONOMY_VERSION)
-        )
-    db.flush()
-    for category_id, applicable in APPLICABLE.items():
-        for aspect_id, _, _ in ASPECTS:
-            db.add(
-                AspectApplicability(category_id=category_id, aspect_id=aspect_id, applicable=aspect_id in applicable)
-            )
     db.add(
         PredictionSet(
             prediction_set_id=PREDICTION_SET_ID,

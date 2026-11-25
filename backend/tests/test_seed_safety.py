@@ -42,16 +42,27 @@ def test_real_data_is_detected(db):
     assert count_non_seed_rows(db) == {"review": 1, "dim_product": 1, "prediction_set": 1}
 
 
+def test_legacy_rows_are_preserved_outside_bi(db, client):
+    review_id = _add_real_review(db)
+    assert db.get(Review, review_id).category_id == "charger"
+    assert len(client.get("/api/v1/products", params={"limit": 100}).json()["data"]["items"]) == 8
+    assert len(client.get("/api/v1/reviews", params={"limit": 100}).json()["data"]["items"]) == 41
+    active = db.scalars(select(PredictionSet).where(PredictionSet.is_active)).one()
+    active.taxonomy_version = "taxonomy_seed_v1"
+    db.commit()
+    assert client.get("/api/v1/overview").json()["error"]["code"] == "GOLD_NOT_READY"
+
+
 def test_clear_removes_only_seed_rows(db, client):
     real_id = _add_real_review(db)
 
     removed = clear_seed_data(db)
     db.commit()
 
-    assert removed == {"reviews": 41, "products": 8, "aspects": 10}
+    assert removed == {"reviews": 41, "products": 8, "aspects": 0}
     assert db.scalars(select(Review.review_id)).all() == [real_id]
     assert db.scalar(select(func.count()).select_from(Product)) == 1
-    assert db.scalar(select(func.count()).select_from(Aspect)) == 0
+    assert db.scalar(select(func.count()).select_from(Aspect)) == 22
     assert db.scalars(select(PredictionSet.prediction_set_id)).all() == ["qwen2b_v1"]
     # Gold minh họa cũng bị xóa, nên API không còn hiển thị số liệu giả
     assert client.get("/api/v1/overview").json()["error"]["code"] == "GOLD_NOT_READY"

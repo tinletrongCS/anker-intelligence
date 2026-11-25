@@ -3,12 +3,13 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { Taxonomy } from '../api/types';
 import { useApi } from '../api/useApi';
 
-// 4 nhóm sản phẩm cố định của dự án (migration 002) — dùng khi chưa tải được taxonomy
+// Nhãn ngành của taxonomy v2 trong lúc tải API.
 const FALLBACK_CATEGORIES: Taxonomy['categories'] = [
-  { category_id: 'charger', display_name: 'Củ sạc' },
+  { category_id: 'wired_charger', display_name: 'Sạc có dây' },
   { category_id: 'cable', display_name: 'Cáp sạc' },
   { category_id: 'power_bank', display_name: 'Pin dự phòng' },
-  { category_id: 'earphones', display_name: 'Tai nghe' },
+  { category_id: 'wireless_charger', display_name: 'Sạc không dây' },
+  { category_id: 'phone_case', display_name: 'Ốp điện thoại' },
 ];
 
 const TaxonomyContext = createContext<Taxonomy | null>(null);

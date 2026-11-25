@@ -21,7 +21,7 @@ def list_products(
     db: DbSession,
     prediction_set_id: ActivePredictionSet,
     page: Pagination,
-    category_id: Annotated[str | None, Query(description="Lọc theo nhóm sản phẩm, vd. charger")] = None,
+    category_id: Annotated[str | None, Query(description="Lọc theo nhóm sản phẩm, vd. wired_charger")] = None,
 ):
     return product_service.list_products(db, prediction_set_id, category_id, page)
 
