@@ -2,17 +2,31 @@
 
 Hệ thống phân tích đánh giá sản phẩm theo khía cạnh (Aspect-Based Sentiment Analysis, ABSA) cho người bán phụ kiện
 sạc. Hệ thống thu review, dùng mô hình ngôn ngữ nhỏ để xác định khía cạnh được nhắc tới (tốc độ sạc, nhiệt độ,
-độ bền, âm thanh…) và cảm xúc của từng khía cạnh, rồi tổng hợp thành KPI và cảnh báo trên dashboard để người bán
+độ bền, độ vừa của ốp…) và cảm xúc của từng khía cạnh, rồi tổng hợp thành KPI và cảnh báo trên dashboard để người bán
 biết sản phẩm nào đang bị phàn nàn, vì lý do gì.
 
 Bài tập lớn môn **CO4033 – Phân tích dữ liệu lớn và Trí tuệ kinh doanh**, học kỳ 261.
 
 | Nhóm sản phẩm | `category_id` |
 |---|---|
-| Củ sạc | `charger` |
+| Sạc có dây | `wired_charger` |
+| Sạc không dây | `wireless_charger` |
 | Cáp sạc | `cable` |
 | Pin dự phòng | `power_bank` |
-| Tai nghe | `earphones` |
+| Ốp điện thoại | `phone_case` |
+
+**Phạm vi BI:** chỉ sản phẩm Anker thuộc 5 ngành trong [taxonomy AI v2](docs/taxonomy_v2.json).
+DI cần bàn giao ánh xạ theo `parent_asin`: phân biệt sạc có dây và không dây trong dữ liệu nguồn,
+và xác minh đúng ốp điện thoại trong nhóm `ACCESSORY_CASE`. Tai nghe và hub/dock nằm ngoài phạm vi.
+DE dùng cùng ánh xạ trước khi tính Gold, kể cả dòng tổng `scope=all`. Tổng review của batch cần được
+đối soát lại sau phân loại. Migration [004_taxonomy_v2.sql](database/migrations/004_taxonomy_v2.sql) nạp 5 ngành,
+22 khía cạnh và 49 cặp áp dụng. DEV dùng cùng danh mục cho API, bộ lọc và dữ liệu demo.
+
+**Chốt bàn giao DEV.** DI gửi bảng `parent_asin → category_id` cho sản phẩm Anker. AI trả
+`aspect_id` hợp lệ theo ngành, cảm xúc và trích đoạn bằng chứng, gắn `taxonomy_v2` cho prediction set.
+DE tính lại Gold và đối soát tổng theo cùng phạm vi trước khi kích hoạt bộ kết quả v2. Các sản phẩm
+mang mã cũ `charger` cần ánh xạ từ DI trước khi cập nhật cả sản phẩm và review.
+API trả `GOLD_NOT_READY` cho trang tổng quan khi chưa có Gold của prediction set v2 đang dùng.
 
 ## Mục lục
 
@@ -413,7 +427,8 @@ erDiagram
 | `dim_category` | migration | `category_id` |
 | `dim_product` | R1 (catalog) | `product_key` |
 | `review`, `review_revision` | R1 (pg-sink) | `review_key`; `(review_id, content_hash)` |
-| `prediction_set`, `dim_aspect`, `aspect_applicability` | R3 | khóa chính |
+| `prediction_set` | AI | `prediction_set_id` |
+| `dim_aspect`, `aspect_applicability` | migration theo taxonomy AI | khóa chính |
 | `absa_prediction`, `absa_aspect` | R1 (pg-sink, từ `absa.results.v1`) | `(revision_id, prediction_set_id)` |
 | `mart_review_window`, `mart_aspect_window`, `alert`, `pipeline_run` | R2 (Spark batch) | `UNIQUE NULLS NOT DISTINCT` theo cửa sổ thời gian và phạm vi |
 
@@ -488,7 +503,7 @@ Cột `has_text` do database tự tính, không cần ghi. Các câu trên đã 
 BEGIN;
 UPDATE prediction_set SET is_active = false WHERE is_active;
 INSERT INTO prediction_set (prediction_set_id, model_name, prompt_version, taxonomy_version, is_active)
-VALUES ('qwen2b_prompt_v1', '<tên model>', 'prompt_v1', 'taxonomy_v1', true);
+VALUES ('qwen2b_prompt_v1_taxonomy_v2', '<tên model>', 'prompt_v1', 'taxonomy_v2', true);
 COMMIT;
 ```
 
@@ -600,7 +615,7 @@ File Handoff chưa quy định chi tiết các điểm dưới đây. Code hiệ
 
 - Dữ liệu nạp bởi `scripts.seed` (8 sản phẩm, 41 review, nhãn AI và số liệu Gold) là **dữ liệu minh họa viết tay**
   để phát triển và kiểm thử. Không dùng số liệu này trong báo cáo hay khi trình bày kết quả. Khi đang hiển thị dữ
-  liệu này, `prediction_set_id` là `ps_seed_v1`.
+  liệu này, `prediction_set_id` là `ps_seed_v2`.
 - Dữ liệu thật phải lấy từ nguồn được phép sử dụng, ghi rõ nguồn và giới hạn. Không đưa dữ liệu cá nhân lên
   repository.
 - Mọi phần có sử dụng công cụ AI hỗ trợ phải được khai báo trong chương *Tuyên bố sử dụng công cụ AI* của báo cáo.

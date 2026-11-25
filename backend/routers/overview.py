@@ -19,6 +19,6 @@ router = APIRouter(prefix="/overview", tags=["Overview"])
 def get_overview(
     db: DbSession,
     prediction_set_id: ActivePredictionSet,
-    category_id: Annotated[str | None, Query(description="Lọc theo ngành, vd. charger")] = None,
+    category_id: Annotated[str | None, Query(description="Lọc theo ngành, vd. wired_charger")] = None,
 ):
     return overview_service.get_overview(db, prediction_set_id, category_id)

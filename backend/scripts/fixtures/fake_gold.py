@@ -15,13 +15,12 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
+from core.taxonomy import CATEGORY_ASPECTS
 from core.timeutils import to_ict
 from models import (
     AbsaAspect,
     AbsaPrediction,
     Alert,
-    Aspect,
-    AspectApplicability,
     MartAspectWindow,
     MartReviewWindow,
     Review,
@@ -98,10 +97,7 @@ def build_fake_gold(db: Session, prediction_set_id: str, run_id: int) -> dict:
     if not records:
         return {"rows": 0, "alerts": 0, "data_as_of": None}
 
-    all_aspects = sorted(db.scalars(select(Aspect.aspect_id)))
-    applicable: dict[str, list[str]] = defaultdict(list)
-    for row in db.scalars(select(AspectApplicability).where(AspectApplicability.applicable.is_(True))):
-        applicable[row.category_id].append(row.aspect_id)
+    all_aspects = sorted({aspect for aspects in CATEGORY_ASPECTS.values() for aspect in aspects})
 
     weeks = sorted({_week_start(r.day) for r in records if r.day})
     windows: list[tuple[str, date | None, date | None, date | None]] = [("all", None, None, None)]
@@ -152,7 +148,7 @@ def build_fake_gold(db: Session, prediction_set_id: str, run_id: int) -> dict:
             )
             rows_written += 1
 
-            aspect_ids = all_aspects if scope == "all" else sorted(applicable[category_id])
+            aspect_ids = all_aspects if scope == "all" else sorted(CATEGORY_ASPECTS[category_id])
             for aspect_id in aspect_ids:
                 mention = sum(aspect_id in r.aspects for r in ok)
                 negative = sum(r.aspects.get(aspect_id) == "negative" for r in ok)

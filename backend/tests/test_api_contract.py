@@ -28,7 +28,7 @@ def test_overview_numbers_come_from_gold(client, db):
     assert data["predicted_count"] == gold.predicted_count == 32
     assert data["predicted_coverage"] == gold.predicted_coverage
     assert data["top_complaints"][0]["aspect_id"] == "thermal_behavior"
-    assert meta["prediction_set_id"] == "ps_seed_v1"
+    assert meta["prediction_set_id"] == "ps_seed_v2"
     assert meta["data_as_of"] == "2026-11-21T20:30:00+07:00"
 
 
@@ -127,9 +127,9 @@ def test_product_aspects_null_rate_when_no_mention(client, db):
 
 
 def test_aspect_matrix_filters_by_category(client):
-    items = client.get(f"{API}/aspects/matrix", params={"category_id": "earphones"}).json()["data"]["items"]
-    assert {item["category_id"] for item in items} == {"earphones"}
-    assert "sound_quality" in {item["aspect_id"] for item in items}
+    items = client.get(f"{API}/aspects/matrix", params={"category_id": "phone_case"}).json()["data"]["items"]
+    assert {item["category_id"] for item in items} == {"phone_case"}
+    assert "fit_cutouts" in {item["aspect_id"] for item in items}
     assert "charging_speed" not in {item["aspect_id"] for item in items}
 
 
@@ -137,7 +137,7 @@ def test_alerts_do_not_flag_small_samples(client):
     """T06: mẫu ít nhưng phàn nàn cao phải ghi 'insufficient_sample', không gắn emerging."""
     items = client.get(f"{API}/alerts").json()["data"]["items"]
     emerging = [item for item in items if item["status"] == "emerging"]
-    assert [(i["category_id"], i["aspect_id"]) for i in emerging] == [("charger", "thermal_behavior")]
+    assert [(i["category_id"], i["aspect_id"]) for i in emerging] == [("wired_charger", "thermal_behavior")]
     assert all(item["support_n"] >= 4 for item in emerging)
     assert all(item["support_n"] < 4 for item in items if item["status"] == "insufficient_sample")
 
