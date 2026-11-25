@@ -1,15 +1,43 @@
 from sqlalchemy import Row, and_, select
 from sqlalchemy.orm import Session
 
-from models import Category, MartReviewWindow, Product
+from core.taxonomy import CATEGORY_ASPECTS, TAXONOMY_VERSION
+from models import Aspect, AspectApplicability, Category, MartReviewWindow, Product
 
 
 def category_exists(db: Session, category_id: str) -> bool:
-    return db.get(Category, category_id) is not None
+    return category_id in CATEGORY_ASPECTS and db.get(Category, category_id) is not None
+
+
+def list_categories(db: Session) -> list[Category]:
+    return list(
+        db.scalars(select(Category).where(Category.category_id.in_(CATEGORY_ASPECTS)).order_by(Category.category_id))
+    )
+
+
+def list_aspects(db: Session) -> list[Aspect]:
+    return list(
+        db.scalars(select(Aspect).where(Aspect.taxonomy_version == TAXONOMY_VERSION).order_by(Aspect.aspect_id))
+    )
+
+
+def list_applicable_pairs(db: Session) -> list[Row]:
+    stmt = (
+        select(AspectApplicability.category_id, AspectApplicability.aspect_id)
+        .join(Aspect)
+        .where(
+            AspectApplicability.applicable.is_(True),
+            AspectApplicability.category_id.in_(CATEGORY_ASPECTS),
+            Aspect.taxonomy_version == TAXONOMY_VERSION,
+        )
+        .order_by(AspectApplicability.category_id, AspectApplicability.aspect_id)
+    )
+    return list(db.execute(stmt).all())
 
 
 def get_product(db: Session, product_id: int) -> Product | None:
-    return db.get(Product, product_id)
+    product = db.get(Product, product_id)
+    return product if product and product.category_id in CATEGORY_ASPECTS else None
 
 
 def list_products(
@@ -35,6 +63,7 @@ def list_products(
                 mart.prediction_set_id == prediction_set_id,
             ),
         )
+        .where(Product.category_id.in_(CATEGORY_ASPECTS))
         .order_by(Product.product_id)
         .limit(limit)
     )

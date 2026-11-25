@@ -1,148 +1,409 @@
-# Anker Seller Intelligence — Backend & Database (Role 4)
+# Anker Seller Intelligence
 
-Khung code cho việc **W01** (PostgreSQL schema + seed) và **W02** (FastAPI theo `08_API_Contract`) trong file
-`Handoff CO4033.xlsx`. Kiến trúc layered theo hai repo tham khảo `dadn-server` và `intelligent-system`.
+Hệ thống phân tích đánh giá sản phẩm theo khía cạnh (Aspect-Based Sentiment Analysis, ABSA) cho người bán phụ kiện
+sạc. Hệ thống thu review, dùng mô hình ngôn ngữ nhỏ để xác định khía cạnh được nhắc tới (tốc độ sạc, nhiệt độ,
+độ bền, độ vừa của ốp…) và cảm xúc của từng khía cạnh, rồi tổng hợp thành KPI và cảnh báo trên dashboard để người bán
+biết sản phẩm nào đang bị phàn nàn, vì lý do gì.
 
-> Toàn bộ dữ liệu seed (sản phẩm, review, nhãn AI, số Gold) là **dữ liệu minh họa** để dev trước khi có dữ liệu
-> thật từ R1–R3. Không dùng số liệu này trong báo cáo.
+Bài tập lớn môn **CO4033 – Phân tích dữ liệu lớn và Trí tuệ kinh doanh**, học kỳ 261.
 
-## 1. Cấu trúc thư mục
+| Nhóm sản phẩm | `category_id` |
+|---|---|
+| Sạc có dây | `wired_charger` |
+| Sạc không dây | `wireless_charger` |
+| Cáp sạc | `cable` |
+| Pin dự phòng | `power_bank` |
+| Ốp điện thoại | `phone_case` |
+
+**Phạm vi BI:** chỉ sản phẩm Anker thuộc 5 ngành trong [taxonomy AI v2](docs/taxonomy_v2.json).
+DI cần bàn giao ánh xạ theo `parent_asin`: phân biệt sạc có dây và không dây trong dữ liệu nguồn,
+và xác minh đúng ốp điện thoại trong nhóm `ACCESSORY_CASE`. Tai nghe và hub/dock nằm ngoài phạm vi.
+DE dùng cùng ánh xạ trước khi tính Gold, kể cả dòng tổng `scope=all`. Tổng review của batch cần được
+đối soát lại sau phân loại. Migration [004_taxonomy_v2.sql](database/migrations/004_taxonomy_v2.sql) nạp 5 ngành,
+22 khía cạnh và 49 cặp áp dụng. DEV dùng cùng danh mục cho API, bộ lọc và dữ liệu demo.
+
+**Chốt bàn giao DEV.** DI gửi bảng `parent_asin → category_id` cho sản phẩm Anker. AI trả
+`aspect_id` hợp lệ theo ngành, cảm xúc và trích đoạn bằng chứng, gắn `taxonomy_v2` cho prediction set.
+DE tính lại Gold và đối soát tổng theo cùng phạm vi trước khi kích hoạt bộ kết quả v2. Các sản phẩm
+mang mã cũ `charger` cần ánh xạ từ DI trước khi cập nhật cả sản phẩm và review.
+API trả `GOLD_NOT_READY` cho trang tổng quan khi chưa có Gold của prediction set v2 đang dùng.
+
+## Mục lục
+
+1. [Kiến trúc](#1-kiến-trúc)
+2. [Trạng thái thành phần](#2-trạng-thái-thành-phần)
+3. [Cấu trúc repository](#3-cấu-trúc-repository)
+4. [Bắt đầu nhanh](#4-bắt-đầu-nhanh)
+5. [Phát triển backend](#5-phát-triển-backend)
+6. [Kiểm thử](#6-kiểm-thử)
+7. [API](#7-api)
+8. [Cơ sở dữ liệu](#8-cơ-sở-dữ-liệu)
+9. [Hướng dẫn tích hợp cho từng role](#9-hướng-dẫn-tích-hợp-cho-từng-role)
+10. [Quy trình làm việc](#10-quy-trình-làm-việc)
+11. [CI/CD và triển khai](#11-cicd-và-triển-khai)
+12. [Các điểm cần nhóm chốt](#12-các-điểm-cần-nhóm-chốt)
+13. [Dữ liệu và liêm chính học thuật](#13-dữ-liệu-và-liêm-chính-học-thuật)
+
+---
+
+## 1. Kiến trúc
+
+```mermaid
+flowchart LR
+    subgraph R1["R1 · Data Ingestion"]
+        COL["Collector / Importer"]
+        ROUTER["Router live / backfill"]
+        SINK["pg-sink"]
+    end
+    subgraph KAFKA["Kafka (KRaft)"]
+        RAW[["reviews.raw.v1"]]
+        LIVE[["absa.requests.live.v1"]]
+        BULK[["absa.requests.bulk.v1"]]
+        RES[["absa.results.v1"]]
+        DLQ[["pipeline.dlq.v1"]]
+    end
+    subgraph R3["R3 · AI Model"]
+        WORKER["AI worker<br/>Qwen ~2B · llama.cpp"]
+    end
+    subgraph PG["PostgreSQL"]
+        OLTP[("review · revision<br/>absa_prediction")]
+        GOLD[("Gold mart<br/>mart_* · alert")]
+    end
+    subgraph R2["R2 · Data Engineering"]
+        SPARK["Spark batch<br/>Bronze → Silver → Gold"]
+        POLARS["Polars oracle"]
+    end
+    subgraph R4["R4 · Web App & BI"]
+        API["FastAPI /api/v1"]
+        WEB["Dashboard<br/>React · ECharts"]
+    end
+
+    COL --> RAW --> SINK --> OLTP
+    RAW --> ROUTER
+    ROUTER --> LIVE --> WORKER
+    ROUTER --> BULK --> WORKER
+    WORKER --> RES --> SINK
+    WORKER -.->|lỗi sau retry| DLQ
+    OLTP -->|review + kết quả AI| SPARK --> GOLD
+    POLARS -.->|đối chiếu KPI| SPARK
+    OLTP --> API
+    GOLD --> API --> WEB
+```
+
+Nguyên tắc xuyên suốt:
+
+- **Kafka là đường vào duy nhất của dữ liệu.** Web và API chỉ đọc, không có endpoint ghi.
+- **KPI chỉ được tính ở một nơi là bảng Gold** do Spark job của R2 tạo, và được đối chiếu với Polars. API và
+  dashboard chỉ hiển thị, không tính lại.
+- **Chạy lại không đếm trùng.** Mọi bước ghi đều có khóa chống trùng (xem [mục 8](#8-cơ-sở-dữ-liệu)).
+- **Review chưa phân tích không bị coi là trung lập.** Trạng thái `pending` hoặc lỗi luôn được hiển thị riêng.
+
+## 2. Trạng thái thành phần
+
+| Thành phần | Role | Thư mục | Trạng thái |
+|---|---|---|---|
+| Schema PostgreSQL, migration, dữ liệu minh họa | R4 | `database/`, `backend/scripts/` | Đã có |
+| REST API (FastAPI) | R4 | `backend/` | Đã có: 12 endpoint, chạy trên dữ liệu minh họa |
+| CI/CD (GitHub Actions → Render) | R4 | `.github/` | Đã có |
+| Kafka, collector, router, pg-sink | R1 | `ingestion/` *(đề xuất)* | Chưa có |
+| Spark Bronze/Silver/Gold, Polars oracle, benchmark | R2 | `spark/` *(đề xuất)* | Chưa có |
+| Taxonomy, prompt, AI worker, đánh giá mô hình | R3 | `ai/` *(đề xuất)* | Chưa có |
+| Dashboard (React + ECharts, phong cách Metabase) | R4 | `frontend/` | Đã có: 8 trang, chạy trên dữ liệu minh họa |
+
+Tiến độ chi tiết theo mã việc (D01–D06, E01–E06, M01–M06, W01–W06) được cập nhật ở sheet `01_Tien_do` của file
+Handoff.
+
+## 3. Cấu trúc repository
 
 ```
-project/
-├── .github/workflows/ci-cd.yml # check mọi PR; push vào main thì deploy Render qua hook
-├── docs/                       # PLAN_R4.md (việc còn lại), DEPLOY_RENDER.md (nối Render)
-├── docker-compose.yml          # postgres (cổng 5436) + api (R1 thêm Kafka vào đây)
-├── database/migrations/        # NGUỒN SỰ THẬT của schema; R1/R2 ghi theo các bảng này
-│   ├── 001_init.sql
-│   └── 002_reference_data.sql
-└── backend/
-    ├── main.py                 # tạo app, CORS, đăng ký router + exception handler
-    ├── database.py             # engine, SessionLocal, get_db
-    ├── core/                   # config, mã lỗi, giờ +07:00, uid/cursor
-    ├── dependencies/           # DbSession, ActivePredictionSet, Pagination
-    ├── routers/                # chỉ khai báo endpoint + tham số, gọi service
-    ├── services/               # nghiệp vụ: kiểm tra đầu vào, phân trang, ghép meta, ném AppError
-    ├── repositories/           # NƠI DUY NHẤT viết truy vấn SQL
-    ├── models/                 # SQLAlchemy ORM (phản chiếu 001_init.sql)
-    ├── schemas/                # Pydantic: request/response, khung {data, meta}
-    ├── scripts/                # init_db (migration), seed (dữ liệu minh họa + Gold giả lập)
-    └── tests/                  # pytest trên SQLite in-memory, không cần Docker
+.
+├── .github/
+│   ├── workflows/ci-cd.yml          # kiểm tra mọi PR; deploy Render khi push vào nhánh deploy
+│   ├── rulesets/protect-main.json   # ruleset chặn merge khi CI chưa đạt (import vào GitHub)
+│   └── pull_request_template.md
+├── scripts/
+│   └── setup_env.py                 # tạo .env từ .env.example (không ghi đè .env đã có)
+├── database/
+│   └── migrations/                  # schema PostgreSQL, áp dụng theo thứ tự tên file
+├── backend/
+│   ├── main.py                      # khởi tạo app, CORS, router, exception handler
+│   ├── database.py                  # engine, session
+│   ├── core/                        # cấu hình, mã lỗi, múi giờ, mã định danh, cursor
+│   ├── dependencies/                # dependency dùng chung (DB session, prediction set, phân trang)
+│   ├── routers/                     # khai báo endpoint
+│   ├── services/                    # nghiệp vụ
+│   ├── repositories/                # truy vấn SQL
+│   ├── models/                      # SQLAlchemy ORM
+│   ├── schemas/                     # Pydantic request/response
+│   ├── scripts/                     # init_db, seed, dữ liệu minh họa
+│   ├── tests/
+│   ├── Dockerfile
+│   └── requirements*.txt
+├── frontend/                        # dashboard React + TypeScript + ECharts (xem mục 5b)
+│   ├── src/api/                     # gọi API, kiểu dữ liệu, hook useApi có cache
+│   ├── src/charts/                  # wrapper ECharts và các mẫu biểu đồ
+│   ├── src/components/              # khung ứng dụng, thẻ dashboard, bảng, bộ lọc, nhãn
+│   ├── src/pages/                   # các trang
+│   ├── src/lib/                     # định dạng số, taxonomy, tô màu, tô sáng bằng chứng
+│   ├── src/styles/                  # token màu và CSS
+│   └── tests/
+└── docker-compose.yml               # PostgreSQL + API cho môi trường dev
 ```
 
-## 2. Kiến trúc layered
+Backend theo kiến trúc phân lớp. Mỗi lớp chỉ gọi lớp ngay dưới nó:
 
 ```
-HTTP GET ─► routers/ ─► services/ ─► repositories/ ─► models/ ─► PostgreSQL
-              │            │              │
-          tham số      nghiệp vụ,     truy vấn SQL
-          + schema     mã lỗi, meta   (select/join/filter)
+routers ─► services ─► repositories ─► models ─► PostgreSQL
 ```
 
-| Lớp | Được làm | Không được làm |
+| Lớp | Trách nhiệm | Không được làm |
 |---|---|---|
-| `routers` | khai báo path, query param, `response_model` | truy vấn DB, xử lý nghiệp vụ |
+| `routers` | path, query param, `response_model` | truy vấn DB, xử lý nghiệp vụ |
 | `services` | kiểm tra đầu vào, phân trang, ghép `meta`, ném `AppError` | viết SQL |
-| `repositories` | `select()`, join, filter, order | ném lỗi HTTP, biết về JSON response |
-| `models` / `schemas` | mô tả bảng / mô tả JSON | logic |
+| `repositories` | `select`, `join`, lọc, sắp xếp | ném lỗi HTTP |
+| `models` / `schemas` | mô tả bảng / mô tả JSON | chứa logic |
 
-Khác với hai repo tham khảo:
+Endpoint khai báo bằng `def` (không dùng `async def`), vì SQLAlchemy chạy đồng bộ. FastAPI tự đưa endpoint vào
+threadpool nên event loop không bị chặn.
 
-- **Endpoint là `def` thường, không phải `async def`.** SQLAlchemy ở đây chạy đồng bộ. Nếu khai báo `async def`
-  mà vẫn gọi DB đồng bộ thì event loop bị chặn. Với `def`, FastAPI tự chạy endpoint trong threadpool.
-- **Không gọi `Base.metadata.create_all()` khi khởi động.** Schema do file `.sql` quản lý, vì R1 (psycopg) và
-  R2 (Spark JDBC) cũng ghi vào cùng các bảng này.
-- **Mọi response có cùng một khung** `{"data": ..., "meta": {data_as_of, prediction_set_id, generated_at}}`.
-  Mọi lỗi có dạng `{"error": {code, message}, "meta": {generated_at}}`, đúng 08_API_Contract.
-- **Không có auth.** Dashboard chỉ đọc và chạy local để demo. Nếu cần thì thêm vào `dependencies/` như repo tham khảo.
+## 4. Bắt đầu nhanh
 
-## 3. Chạy
-
-### Cách 1 — Docker (một lệnh cho cả nhóm)
+**Yêu cầu:** Docker Desktop, Git. Python 3.12 trở lên nếu muốn chạy backend ngoài Docker.
 
 ```bash
-cd project
 docker compose up -d --build
 docker compose exec api python -m scripts.seed
 ```
 
-Mở http://localhost:8000/docs để thử API. Container `api` tự chạy migration mỗi lần khởi động.
+| Dịch vụ | Địa chỉ |
+|---|---|
+| Tài liệu API (Swagger) | http://localhost:8000/docs |
+| Kiểm tra sức khỏe | http://localhost:8000/api/v1/health |
+| PostgreSQL | `localhost:5436`, database `anker_si`, user/password `anker` / `anker` |
 
-### Cách 2 — Chạy API trên máy, chỉ Postgres trong Docker
+Container `api` tự áp dụng các migration còn thiếu mỗi khi khởi động. Lệnh `seed` nạp **dữ liệu minh họa** để
+phát triển giao diện khi chưa có dữ liệu thật (xem [mục 13](#13-dữ-liệu-và-liêm-chính-học-thuật)).
+
+| Lệnh Docker | Tác dụng |
+|---|---|
+| `docker compose logs -f api` | xem log API |
+| `docker compose up -d --build api` | build lại API sau khi đổi code |
+| `docker compose down` | dừng dịch vụ, giữ dữ liệu |
+| `docker compose down -v` | dừng và **xóa toàn bộ dữ liệu** PostgreSQL |
+
+## 5. Phát triển backend
+
+Chạy API trên máy để có hot reload, PostgreSQL vẫn chạy trong Docker:
 
 ```powershell
-cd project
+python scripts/setup_env.py          # tạo backend/.env từ .env.example nếu chưa có
 docker compose up -d db
 cd backend
 python -m venv .venv
-.venv\Scripts\Activate.ps1
+.venv\Scripts\Activate.ps1          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt
-copy .env.example .env
 python -m scripts.init_db
 python -m scripts.seed
 uvicorn main:app --reload
 ```
 
-### Test (không cần Docker)
+### Biến môi trường
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DATABASE_URL` | `postgresql+psycopg://anker:anker@localhost:5436/anker_si` | Chuỗi kết nối. Dùng DB chung trên Supabase thì xem [mục 8](#môi-trường-database). URL dạng `postgresql://` hoặc `postgres://` được tự chuyển sang driver psycopg |
+| `CORS_ORIGINS` | `localhost` cổng 5173, 5174, 4173, 8501 | Danh sách origin của frontend, dạng JSON. Trên Render đặt URL thật của frontend |
+| `DEFAULT_PREDICTION_SET_ID` | *(trống)* | Phiên bản AI dùng khi bảng `prediction_set` chưa có dòng active |
+| `DB_ECHO` | `false` | In câu SQL ra log |
+| `PORT` | `8000` | Cổng của container. Render tự đặt biến này |
+| `TEST_DATABASE_URL` | *(trống)* | Bật chế độ chạy test trên PostgreSQL ([mục 6](#6-kiểm-thử)) |
+
+### Lệnh thường dùng (trong `backend/`)
+
+| Lệnh | Tác dụng |
+|---|---|
+| `python -m scripts.init_db` | Áp dụng các migration chưa chạy |
+| `python -m scripts.init_db --reset` | Xóa schema `public` rồi tạo lại. Bị chặn với DB không phải local |
+| `python -m scripts.seed` | Nạp lại dữ liệu minh họa. Từ chối nếu DB đã có dữ liệu của R1–R3 |
+| `python -m scripts.seed --clear` | Chỉ xóa dữ liệu minh họa, giữ nguyên dữ liệu thật |
+| `python -m scripts.seed --force` | Xóa toàn bộ dữ liệu nghiệp vụ rồi nạp lại. Bị chặn với DB không phải local |
+| `uvicorn main:app --reload` | Chạy API |
+| `pytest` | Chạy test |
+| `ruff check . && ruff format --check .` | Kiểm tra lint và định dạng |
+
+### 5b. Phát triển frontend
+
+Dashboard viết bằng React 19 + TypeScript + ECharts, build bằng Vite. Giao diện theo phong cách Metabase:
+- thanh trên cùng có breadcrumb và ô tìm kiếm (`Ctrl K`), sidebar trắng;
+- dashboard gồm các thẻ biểu đồ, có tab và bộ lọc lưu trên URL;
+- bảng có sắp xếp và tô màu theo giá trị, mỗi thẻ biểu đồ có nút chuyển sang dạng bảng;
+- trang chi tiết bản ghi dạng "object detail".
+
+Màu sắc lấy theo bảng màu mã nguồn mở của Metabase (`src/styles/tokens.css`). Code được viết riêng, không sao chép
+mã nguồn hay logo của Metabase.
 
 ```powershell
-cd project\backend
-pytest
+cd frontend
+npm ci
+copy .env.example .env      # VITE_API_BASE_URL trỏ tới backend, mặc định http://localhost:8000/api/v1
+npm run dev                 # http://localhost:5173
 ```
 
-19 test kiểm tra contract và các quy tắc trong Handoff (pending không thành neutral, rate NULL khi mẫu số 0,
-chưa đủ mẫu thì không gắn cảnh báo, số trên Products khớp danh sách review, phân trang không trùng…).
+| Lệnh | Tác dụng |
+|---|---|
+| `npm run dev` | Chạy dev server |
+| `npm test` | Test các hàm định dạng, tô sáng bằng chứng, tô màu cảnh báo (`node --test`) |
+| `npm run build` | Kiểm tra kiểu TypeScript và build ra `dist/` |
 
-**Chạy trên PostgreSQL thật** (CI cũng dùng chế độ này). Thêm 7 test cho các ràng buộc chỉ PostgreSQL có:
-`UNIQUE NULLS NOT DISTINCT` của Gold, CHECK constraint, cột `has_text` generated, upsert của R1. Mỗi test xóa
-schema `public` rồi chạy lại migration, nên phải dùng **DB riêng cho test**, không dùng `anker_si`:
+| Trang | Đường dẫn | Nội dung |
+|---|---|---|
+| Trang chủ | `/` | Lối tắt và số liệu chính |
+| Tổng quan đánh giá | `/dashboard` | 3 tab Tổng quan · Khía cạnh · Xu hướng; lọc theo nhóm sản phẩm và kỳ |
+| Sản phẩm | `/products` | Bảng sản phẩm, tìm theo tên |
+| Dashboard sản phẩm | `/products/:uid` | Tỷ lệ chê theo kỳ, lượt chê kỳ gần nhất, đánh giá gần đây |
+| Đánh giá khách hàng | `/reviews` | Lọc theo nhóm, sản phẩm, khía cạnh, cảm xúc, trạng thái AI; tô sáng bằng chứng |
+| Chi tiết đánh giá | `/reviews/:uid` | Nội dung, nhãn AI và bằng chứng |
+| Cảnh báo phàn nàn | `/alerts` | Tăng đáng chú ý / theo dõi / chưa đủ mẫu |
+| Danh mục & tình trạng | `/data` | Mốc cập nhật, taxonomy |
+
+Quy tắc khi sửa frontend:
+- Chỉ hiển thị số API trả về, không tự tính lại KPI.
+- Đánh giá `pending` hay bị lỗi không bao giờ hiện là "Trung lập".
+- Tỷ lệ `null` hiện "—" kèm số mẫu N.
+- Mục "Chưa đủ mẫu" không tô màu cảnh báo.
+
+## 6. Kiểm thử
+
+| Chế độ | Lệnh | Phạm vi |
+|---|---|---|
+| SQLite in-memory | `pytest` | 35 test về API contract, endpoint dashboard, quy tắc nghiệp vụ và an toàn dữ liệu seed. Không cần Docker |
+| PostgreSQL | đặt `TEST_DATABASE_URL` rồi `pytest` | 35 test trên + 7 test ràng buộc chỉ PostgreSQL có (`UNIQUE NULLS NOT DISTINCT`, CHECK, cột generated, câu upsert của R1) |
+| Frontend | `npm test` trong `frontend/` | 10 test hàm định dạng và hiển thị |
+
+Ở chế độ PostgreSQL, mỗi test xóa schema `public` và chạy lại toàn bộ migration. Vì vậy phải dùng **database riêng
+cho test**, không dùng `anker_si`:
 
 ```powershell
-docker compose exec db createdb -U anker anker_si_test   # chỉ cần chạy lần đầu
+docker compose exec db createdb -U anker anker_si_test     # chỉ cần chạy lần đầu
+cd backend
 $env:TEST_DATABASE_URL = "postgresql://anker:anker@localhost:5436/anker_si_test"
 pytest
 ```
 
-Lint: `ruff check . && ruff format --check .`
+Một số quy tắc được kiểm tra: review `pending` không có nhãn cảm xúc, tỷ lệ là `null` khi mẫu số bằng 0, nhóm
+chưa đủ mẫu không bị gắn cảnh báo, số trên trang sản phẩm khớp danh sách review, phân trang không trùng dòng,
+lỗi trả đúng định dạng.
 
-### CI/CD
+## 7. API
 
-`.github/workflows/ci-cd.yml` chạy trên mỗi PR vào `main`/`dev` gồm 4 job:
+Base URL: `/api/v1`. Mọi endpoint đều là `GET`. Tài liệu đầy đủ và schema JSON có tại `/docs`.
 
-- lint + test SQLite;
-- migration + test trên PostgreSQL 16;
-- build Docker + smoke test giống Render;
-- frontend (tự bật khi có `frontend/package.json`).
+| Ưu tiên | Endpoint | Mục đích | Nguồn dữ liệu |
+|---|---|---|---|
+| P0 | `/health` | Kiểm tra backend và DB | DB ping |
+| P0 | `/overview?category_id=` | Tổng review, độ phủ AI, số review chờ / lỗi AI, phàn nàn nổi bật | Gold |
+| P0 | `/aspects/matrix?category_id=` | Tỷ lệ chê theo ngành hàng × khía cạnh | Gold |
+| P0 | `/products?category_id=&limit=&cursor=` | Danh sách sản phẩm | `dim_product` + Gold |
+| P0 | `/products/{product_uid}/aspects?window=week\|28d` | Khía cạnh của một sản phẩm theo thời gian | Gold |
+| P0 | `/reviews?category_id=&product_uid=&aspect_id=&sentiment=&status=&limit=&cursor=` | Tìm review | review + kết quả AI |
+| P0 | `/reviews/{review_uid}` | Chi tiết review và bằng chứng cho từng nhãn | review + kết quả AI |
+| P1 | `/alerts?category_id=&product_uid=&limit=` | Vấn đề cần theo dõi | `alert` |
+| P1 | `/system/freshness` | Mốc cập nhật dữ liệu, số review chờ AI | review + Gold |
+| Bổ sung | `/trends/reviews?category_id=&window=week\|28d` | Số review và độ phủ AI theo kỳ | Gold |
+| Bổ sung | `/trends/aspects?category_id=&aspect_id=&window=week\|28d` | Lượt nhắc, lượt chê, tỷ lệ chê theo kỳ | Gold |
+| Bổ sung | `/taxonomy` | Tên hiển thị của ngành hàng, khía cạnh và khía cạnh áp dụng | `dim_*` |
 
-Khi push vào `main` và cả 4 job đều xanh, workflow gọi Render Deploy Hook.
-Cách nối Render: [docs/DEPLOY_RENDER.md](docs/DEPLOY_RENDER.md).
-Kế hoạch chi tiết cho phần còn lại (frontend, đối soát, demo): [docs/PLAN_R4.md](docs/PLAN_R4.md).
+Các dòng "Bổ sung" và các field mới (`category_id`, `pending_count`, `error_count` trong `/overview`;
+`product_name`, `category_id` trong `/products/{uid}/aspects`) chỉ thêm vào, không đổi field cũ. Cần báo R1–R3 để
+cập nhật sheet `08_API_Contract`.
 
-Lệnh hữu ích:
+### Định dạng response
 
-| Lệnh | Tác dụng |
-|---|---|
-| `python -m scripts.init_db --reset` | xóa schema `public` rồi tạo lại (chỉ dùng ở máy dev) |
-| `python -m scripts.seed --force` | xóa dữ liệu nghiệp vụ hiện có rồi seed lại |
+```json
+{
+  "data": { "...": "..." },
+  "meta": {
+    "data_as_of": "2026-11-21T20:30:00+07:00",
+    "prediction_set_id": "ps_v1",
+    "generated_at": "2026-11-22T10:02:00+07:00"
+  }
+}
+```
 
-## 4. API (khớp 08_API_Contract)
+- `data_as_of`: mốc dữ liệu mới nhất đã được tính vào Gold. Bằng `null` với endpoint không đọc Gold.
+- Danh sách trả `{"items": [...], "next_cursor": "..."}`. Gửi lại `next_cursor` để lấy trang sau; `null` là hết.
+- Thời gian luôn theo RFC 3339, múi giờ `+07:00`.
 
-| Ưu tiên | Endpoint | Nguồn dữ liệu |
+### Mã lỗi
+
+```json
+{ "error": { "code": "REVIEW_NOT_FOUND", "message": "Không tìm thấy đánh giá này." }, "meta": { "generated_at": "..." } }
+```
+
+| HTTP | `code` | Khi nào |
 |---|---|---|
-| P0 | `GET /api/v1/health` | DB ping |
-| P0 | `GET /api/v1/overview` | `mart_review_window` + `mart_aspect_window` (window `all`, scope `all`) |
-| P0 | `GET /api/v1/aspects/matrix?category_id=` | `mart_aspect_window` (scope `category`) |
-| P0 | `GET /api/v1/products?category_id=&limit=&cursor=` | `dim_product` + `mart_review_window` (scope `product`) |
-| P0 | `GET /api/v1/products/{product_uid}/aspects?window=week\|28d` | `mart_aspect_window` (scope `product`) |
-| P0 | `GET /api/v1/reviews?category_id=&product_uid=&aspect_id=&sentiment=&status=&limit=&cursor=` | `review` + revision hiện hành + ABSA |
-| P0 | `GET /api/v1/reviews/{review_uid}` | như trên, kèm evidence |
-| P1 | `GET /api/v1/alerts?category_id=&product_uid=&limit=` | `alert` |
-| P1 | `GET /api/v1/system/freshness` | `review_revision`, `mart_review_window` |
+| 404 | `REVIEW_NOT_FOUND`, `PRODUCT_NOT_FOUND` | Mã không tồn tại |
+| 422 | `INVALID_PARAMETER`, `INVALID_CURSOR` | Tham số lọc hoặc cursor không hợp lệ |
+| 503 | `GOLD_NOT_READY` | Chưa có số liệu Gold cho phiên bản AI đang dùng |
+| 503 | `DATABASE_UNAVAILABLE` | Không kết nối được DB |
+| 500 | `INTERNAL_ERROR` | Lỗi không lường trước |
 
-Mã lỗi: `INVALID_PARAMETER`, `INVALID_CURSOR` (422) · `REVIEW_NOT_FOUND`, `PRODUCT_NOT_FOUND` (404) ·
-`GOLD_NOT_READY`, `DATABASE_UNAVAILABLE` (503) · `INTERNAL_ERROR` (500).
+### Trạng thái phân tích AI của review (`absa_status`)
 
-## 5. Database
+| Giá trị | Ý nghĩa |
+|---|---|
+| `ok` | Đã có nhãn khía cạnh và cảm xúc hợp lệ |
+| `pending` | Đã lưu review, chưa có kết quả AI. **Không phải trung lập** |
+| `invalid_output` | Mô hình trả sai định dạng sau khi thử lại |
+| `model_error` | Mô hình lỗi (timeout, hết bộ nhớ…), chờ thử lại |
+| `not_applicable` | Review không có nội dung chữ |
+
+## 8. Cơ sở dữ liệu
+
+Schema nằm trong `database/migrations/` và là **nguồn chuẩn duy nhất** cho tên bảng, tên cột. PostgreSQL 15 trở
+lên (môi trường dev và CI dùng bản 16).
+
+### Môi trường database
+
+| Môi trường | Ở đâu | Dùng cho |
+|---|---|---|
+| Local | PostgreSQL trong `docker-compose` (`localhost:5436`) | Mỗi người tự dev và thử nghiệm, xóa tạo lại thoải mái |
+| CI | PostgreSQL 16 trong GitHub Actions | Kiểm tra migration và test trên mỗi PR |
+| Dùng chung | **Supabase** (region Singapore) | Dữ liệu thật của cả nhóm: R1 ghi review, R2 ghi Gold, Render đọc để demo |
+
+**Kết nối tới Supabase.** Vào Supabase → **Connect** → chọn chuỗi **Session pooler** (cổng `5432`), dạng:
+
+```
+postgresql://postgres.<project-ref>:<password>@aws-<n>-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require
+```
+
+`aws-<n>` lấy đúng như trong mục Connect (ví dụ `aws-1`). Thêm `?sslmode=require` vào cuối để bắt buộc kết nối
+mã hóa.
+
+- Không dùng *Direct connection* (`db.<ref>.supabase.co`), vì kết nối này mặc định chỉ có IPv6 nên Render và
+  nhiều mạng không kết nối được.
+- Không dùng cổng `6543` (transaction mode), vì chế độ này không hỗ trợ prepared statement mà psycopg tự dùng.
+- Đặt chuỗi vào `backend/.env` (hoặc biến môi trường) và chia sẻ trong nhóm qua kênh riêng, không commit.
+  Mật khẩu có ký tự `@ : / ? #` thì phải URL-encode.
+- R2 kết nối bằng JDBC:
+  `jdbc:postgresql://aws-<n>-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require`,
+  với user `postgres.<project-ref>`. Khi ghi, để ít partition (1–4) vì gói Free giới hạn số kết nối đồng thời.
+
+**Trạng thái:** DB chung đã được khởi tạo bằng migration `001`–`003` (PostgreSQL 17) và hiện chưa có dữ liệu.
+Migration mới được áp dụng khi chạy `python -m scripts.init_db` với `backend/.env` trỏ tới Supabase. Container trên
+Render cũng tự chạy lệnh này mỗi lần khởi động.
+
+**Quy tắc với DB dùng chung:**
+
+- `init_db --reset` và `seed --force` bị chặn khi trỏ tới DB không phải local.
+- Có thể nạp dữ liệu minh họa (`python -m scripts.seed`) để demo giao diện khi chưa có dữ liệu thật. Lệnh này tự
+  từ chối nếu DB đã có dữ liệu của R1–R3. **Trước khi R1 bắt đầu ghi dữ liệu thật**, chạy
+  `python -m scripts.seed --clear` để xóa riêng dữ liệu minh họa.
+- Mọi bảng đều bật Row Level Security (migration `003`), nên Data API của Supabase không đọc hay ghi được dữ liệu
+  bằng anon key. Backend, pg-sink và Spark kết nối bằng user sở hữu bảng nên không bị ảnh hưởng. Bảng mới, kể cả
+  bảng tạm của Spark, cũng phải bật RLS.
+- Gói Free tự tạm dừng project sau khoảng một tuần không có hoạt động (dữ liệu vẫn giữ). Khi đó vào dashboard
+  Supabase bấm khôi phục.
 
 ```mermaid
 erDiagram
@@ -152,7 +413,7 @@ erDiagram
     review |o--|| review_revision : "current_revision_id"
     review_revision ||--o{ absa_prediction : "1 kết quả / prediction_set"
     prediction_set ||--o{ absa_prediction : "phiên bản AI"
-    absa_prediction ||--o{ absa_aspect : "aspect được nhắc"
+    absa_prediction ||--o{ absa_aspect : "khía cạnh được nhắc"
     dim_aspect ||--o{ absa_aspect : "taxonomy"
     dim_category ||--o{ aspect_applicability : "áp dụng"
     dim_aspect ||--o{ aspect_applicability : "áp dụng"
@@ -161,66 +422,200 @@ erDiagram
     pipeline_run ||--o{ alert : "lần chạy"
 ```
 
-| Bảng | Ai ghi | Khóa chống trùng |
+| Bảng | Bên ghi | Khóa chống trùng |
 |---|---|---|
+| `dim_category` | migration | `category_id` |
 | `dim_product` | R1 (catalog) | `product_key` |
-| `review`, `review_revision` | R1 pg-sink | `review_key`; `(review_id, content_hash)` |
-| `prediction_set`, `dim_aspect`, `aspect_applicability` | R3 | khóa chính |
-| `absa_prediction`, `absa_aspect` | R1 pg-sink (từ `absa.results.v1`) | `(revision_id, prediction_set_id)` |
-| `mart_review_window`, `mart_aspect_window`, `alert`, `pipeline_run` | R2 Spark batch | `UNIQUE NULLS NOT DISTINCT` theo window + scope |
+| `review`, `review_revision` | R1 (pg-sink) | `review_key`; `(review_id, content_hash)` |
+| `prediction_set` | AI | `prediction_set_id` |
+| `dim_aspect`, `aspect_applicability` | migration theo taxonomy AI | khóa chính |
+| `absa_prediction`, `absa_aspect` | R1 (pg-sink, từ `absa.results.v1`) | `(revision_id, prediction_set_id)` |
+| `mart_review_window`, `mart_aspect_window`, `alert`, `pipeline_run` | R2 (Spark batch) | `UNIQUE NULLS NOT DISTINCT` theo cửa sổ thời gian và phạm vi |
 
-Quy tắc đã được code hóa:
+### Quy ước
 
-- `absa_status` suy ra từ dữ liệu: text rỗng → `not_applicable`; chưa có kết quả cho prediction set active →
-  `pending`; còn lại lấy status của kết quả. Review sửa nội dung có revision mới, nên quay về `pending`.
-- API không tự tính KPI. Rate lấy nguyên từ Gold; mẫu số bằng 0 thì là `null`, không ghi `0`.
-- Thời gian lưu dạng `TIMESTAMPTZ`, API luôn trả RFC3339 có `+07:00`.
-- URL dùng `review_uid` (`rv_001`) và `product_uid` (`p_001`), không lộ `review_key`.
+**Cửa sổ thời gian và phạm vi của bảng Gold.** R2 ghi sẵn một dòng cho mỗi tổ hợp, nên API chỉ cần lọc:
 
-Gợi ý ghi cho **R1** (pg-sink), dùng transaction rồi mới commit Kafka offset:
+| Cột | Giá trị |
+|---|---|
+| `window_type` | `all` (toàn bộ, `window_start = NULL`) · `week` (tuần bắt đầu thứ Hai, giờ +07:00) · `28d` |
+| `scope` | `all` · `category` (`product_id = NULL`) · `product` |
+
+**Trạng thái AI** không lưu thành cột mà suy ra từ dữ liệu: revision không có chữ là `not_applicable`; chưa có
+kết quả cho `prediction_set` đang active là `pending`; còn lại lấy `status` của kết quả. Khi khách sửa nội dung,
+review có revision mới và quay về `pending` cho tới khi được phân tích lại.
+
+**Thời gian** lưu kiểu `TIMESTAMPTZ`. Trục thời gian của KPI là `review_created_at` (ngày khách đăng), không phải
+`fetched_at` (ngày thu thập).
+
+**Mã định danh công khai** trên URL là `review_uid` (`rv_001`) và `product_uid` (`p_001`). `review_key` và thông
+tin người dùng không bao giờ xuất hiện trên URL.
+
+**Thay đổi schema** luôn là một file migration mới (`003_<mô-tả>.sql`, `004_...`). Không sửa file đã chạy, vì
+bảng `schema_migrations` đánh dấu file đó là đã áp dụng nên sẽ không chạy lại.
+
+## 9. Hướng dẫn tích hợp cho từng role
+
+### R1 — ghi review và kết quả AI
+
+Ghi trong một transaction và chỉ commit Kafka offset **sau khi** transaction thành công:
 
 ```sql
+-- 1. Review: giữ một dòng cho mỗi review_key
 INSERT INTO review (review_key, product_id, category_id, review_created_at)
-VALUES (...) ON CONFLICT (review_key) DO UPDATE SET updated_at = now()
+VALUES (...)
+ON CONFLICT (review_key) DO UPDATE SET updated_at = now()
 RETURNING review_id;
 
+-- 2. Nội dung: chỉ tạo revision khi content_hash mới
 INSERT INTO review_revision (review_id, content_hash, "text", rating, fetched_at, ingest_mode, first_event_id)
-VALUES (...) ON CONFLICT (review_id, content_hash) DO NOTHING
-RETURNING revision_id;            -- chỉ trả về dòng khi đây là nội dung mới
--- có revision mới: UPDATE review SET current_revision_id = <revision_id> WHERE review_id = <review_id>;
+VALUES (...)
+ON CONFLICT (review_id, content_hash) DO NOTHING
+RETURNING revision_id;
+-- Có revision_id trả về: UPDATE review SET current_revision_id = <revision_id> WHERE review_id = <review_id>;
 
--- kết quả AI từ absa.results.v1: lỗi không được ghi đè kết quả ok
+-- 3. Kết quả AI: lỗi không được ghi đè một kết quả ok
 INSERT INTO absa_prediction (revision_id, prediction_set_id, status, error_message, predicted_at)
-VALUES (...) ON CONFLICT (revision_id, prediction_set_id) DO UPDATE
+VALUES (...)
+ON CONFLICT (revision_id, prediction_set_id) DO UPDATE
 SET status = EXCLUDED.status, error_message = EXCLUDED.error_message, predicted_at = EXCLUDED.predicted_at
 WHERE absa_prediction.status <> 'ok';
 ```
 
-Các câu SQL trên đã được kiểm tra trên PostgreSQL 16 trong `tests/test_postgres_constraints.py`.
+Cột `has_text` do database tự tính, không cần ghi. Các câu trên đã được kiểm tra trên PostgreSQL 16
+(`backend/tests/test_postgres_constraints.py`).
 
-Gợi ý cho **R2**: Spark ghi vào bảng tạm (`df.write.jdbc(..., mode="overwrite")` lên `stg_mart_aspect_window`),
-rồi chạy một transaction `DELETE` các dòng cũ của prediction set + `INSERT ... SELECT` từ bảng tạm, để chạy lại
-nhiều lần không đếm trùng (E04).
+### R2 — ghi bảng Gold
 
-## 6. Điểm ĐỀ XUẤT cần cả nhóm duyệt
+- Ghi đủ các tổ hợp `window_type` × `scope` ở [mục 8](#quy-ước) cho `prediction_set` đang active.
+- Tỷ lệ có mẫu số bằng 0 thì ghi `NULL`, không ghi `0`.
+- `mention_count` và `negative_count` chỉ tính trên review có kết quả `ok`. Review `pending` hoặc lỗi vẫn được tính
+  vào `text_review_count`.
+- Ghi `data_as_of` và `run_id`, đồng thời thêm một dòng vào `pipeline_run` cho mỗi lần chạy.
+- Để chạy lại không đếm trùng: Spark ghi vào bảng tạm (`df.write.jdbc(..., mode="overwrite")`), sau đó trong
+  một transaction `DELETE` các dòng cũ của `prediction_set` rồi `INSERT ... SELECT` từ bảng tạm.
+- Kết nối tới DB dùng chung: xem chuỗi JDBC ở [mục 8](#môi-trường-database).
 
-Handoff chưa quy định chi tiết các điểm dưới đây. Khung code đang chọn như sau, cần chốt cùng R1/R2/R3 trước cuối Ngày 2:
+### R3 — khai báo phiên bản AI và taxonomy
 
-1. Thêm bảng **`mart_review_window`** (tab 06 chỉ có `mart_aspect_window`). Overview cần `review_count`,
-   `predicted_coverage` cho cả review không nhắc aspect nào, nên không lấy được từ bảng aspect.
-2. Cột **`scope`** (`all` / `category` / `product`) và **`window_type`** (`all` / `week` / `28d`) trong mart.
-   R2 ghi sẵn từng mức, API chỉ lọc. Tuần bắt đầu thứ Hai theo giờ +07:00.
-3. Bảng **`prediction_set`** có cờ `is_active` để R3 khai báo phiên bản AI đang dùng.
-4. Bảng **`dim_aspect`** + **`aspect_applicability`** để chứa taxonomy của R3 (M02).
-5. Mã lỗi **`GOLD_NOT_READY` (503)** khi chưa có Gold. Không trả số 0 giả.
-6. Quy tắc đếm `mixed` vào `negative_count` hay không. Gold giả lập hiện **chưa** đếm `mixed`.
+```sql
+-- Chuyển sang phiên bản mới; kết quả của phiên bản cũ được giữ nguyên
+BEGIN;
+UPDATE prediction_set SET is_active = false WHERE is_active;
+INSERT INTO prediction_set (prediction_set_id, model_name, prompt_version, taxonomy_version, is_active)
+VALUES ('qwen2b_prompt_v1_taxonomy_v2', '<tên model>', 'prompt_v1', 'taxonomy_v2', true);
+COMMIT;
+```
 
-## 7. Việc tiếp theo của R4
+Taxonomy được nạp vào `dim_aspect` (danh sách khía cạnh) và `aspect_applicability` (khía cạnh nào áp dụng cho
+ngành hàng nào, giá trị `true`/`false`). Tại mỗi thời điểm chỉ có **một** `prediction_set` active, điều này do
+database bảo đảm.
 
-Chi tiết từng task (file cần tạo, cách làm, tiêu chí hoàn thành, số liệu mong đợi trên seed) nằm trong
-[docs/PLAN_R4.md](docs/PLAN_R4.md):
+## 10. Quy trình làm việc
 
-- B1–B4: backend chạy bằng SQLite cho dev, endpoint taxonomy, script đối soát, benchmark;
-- F1–F8: frontend React/TS/ECharts và deploy;
-- W4: nối dữ liệu thật;
-- D1: tài liệu demo.
+1. Tạo nhánh từ `main` theo mẫu `r<role>/<mã-việc>-<mô-tả>`, ví dụ `r4/w03-dashboard`, `r1/d04-pg-sink`.
+2. Commit theo mẫu `<loại>(<mã việc>): <mô tả>`, ví dụ `feat(W03): màn tổng quan`, `fix(D04): upsert revision`.
+3. Mở Pull Request vào `main`, điền đủ template. Nút merge chỉ mở khi check `CI passed` đạt
+   ([mục 11](#chặn-merge-khi-ci-chưa-đạt)). Không push thẳng vào `main`.
+4. Cập nhật trạng thái và link PR ở sheet `01_Tien_do` của file Handoff.
+
+Quy tắc chung:
+
+- Đổi tên field, Kafka topic hoặc endpoint đã thống nhất ở sheet `06_Hop_dong_du_lieu` và `08_API_Contract` thì
+  phải báo các role liên quan **trước khi** sửa code.
+- Không commit file `.env`, dữ liệu thô hay file Parquet. Các thư mục này đã được đưa vào `.gitignore`.
+- Từ ngày thứ 10 của kế hoạch chỉ sửa lỗi và hoàn thiện demo, không thêm tính năng lớn.
+
+## 11. CI/CD và triển khai
+
+### Kiểm tra tự động
+
+Workflow `.github/workflows/ci-cd.yml` chạy trên mọi Pull Request và mọi push vào `main` hoặc `dev`:
+
+| Job | Nội dung |
+|---|---|
+| `Backend · lint + test (SQLite)` | `ruff`, toàn bộ test trên SQLite |
+| `Backend · migration + test (PostgreSQL 16)` | Chạy migration và seed hai lần (kiểm tra không nhân bản dữ liệu), toàn bộ test trên PostgreSQL |
+| `Docker image · build + smoke test` | Build image giống Render, chạy với biến `PORT`, gọi thử các endpoint chính |
+| `Frontend · lint + test + build` | `npm ci`, `npm test`, `npm run build` (kiểm tra kiểu TypeScript) trong `frontend/` |
+| `CI passed` | Chạy sau cùng; chỉ đạt khi **tất cả** job trên đều đạt. Đây là check duy nhất cần bắt buộc |
+
+### Chặn merge khi CI chưa đạt
+
+Ruleset trong `.github/rulesets/protect-main.json` áp dụng cho `main` và `dev`. Nội dung ruleset:
+
+- mọi thay đổi phải đi qua Pull Request;
+- check `CI passed` phải đạt;
+- nhánh của PR phải cập nhật theo commit mới nhất của nhánh đích, để CI chạy trên đúng code sẽ được merge;
+- không cho force push hay xóa nhánh;
+- không ai được bỏ qua ruleset, kể cả admin.
+
+GitHub không tự đọc file này. Người có quyền admin của repo làm một lần như sau:
+
+1. Vào repository → **Settings → Rules → Rulesets**.
+2. Mở menu **New ruleset → Import a ruleset**, chọn file `.github/rulesets/protect-main.json`.
+3. Kiểm tra lại rồi bấm **Create**.
+
+Có thể tạo bằng API thay cho giao diện. Token cần quyền *Administration: write* trên repo:
+
+```bash
+curl -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -H "Authorization: Bearer <TOKEN>" \
+  https://api.github.com/repos/All-CO4033-261/anker-intelligence/rulesets \
+  -d @.github/rulesets/protect-main.json
+```
+
+Kiểm tra: mở một PR có test lỗi. Nút merge phải bị khóa với thông báo *Required status check "CI passed" is failing*.
+
+Lưu ý:
+
+- **Repo private của organization dùng gói Free sẽ không được áp dụng ruleset.** Muốn ruleset có hiệu lực thì
+  chuyển repo sang public, hoặc nâng organization lên gói có hỗ trợ (GitHub Team, hoặc gói qua GitHub Education).
+- Muốn bắt buộc có người review, đổi `required_approving_review_count` trong file JSON từ `0` thành `1`.
+- Khi thêm job mới vào workflow, thêm tên job vào `needs` của `CI passed`. Ruleset không cần sửa.
+
+### Triển khai lên Render
+
+Khi push vào nhánh deploy (mặc định `main`) và `CI passed` đạt, job `Deploy to Render` gọi Deploy Hook. Render
+không tự deploy khi có commit mới; chỉ deploy khi CI đã đạt.
+
+| Thành phần trên Render | Cấu hình |
+|---|---|
+| Database | Dùng Supabase ([mục 8](#môi-trường-database)), không tạo Postgres trên Render |
+| Web Service (backend) | Region Singapore · Runtime Docker · Dockerfile Path `backend/Dockerfile` · Docker Build Context `.` · Health Check Path `/api/v1/health` · **Auto-Deploy: Off** |
+| Biến môi trường | `DATABASE_URL` = chuỗi Session pooler của Supabase · `CORS_ORIGINS` = `["https://<frontend>.onrender.com"]` |
+| Static Site (frontend) | Root Directory `frontend` · Build `npm ci && npm run build` · Publish `dist` · Rewrite `/*` → `/index.html` |
+
+GitHub repository → **Settings → Secrets and variables → Actions**:
+
+| Tên | Loại | Giá trị |
+|---|---|---|
+| `RENDER_DEPLOY_HOOK` | Secret | Deploy Hook của Web Service (Render → Settings → Deploy Hook) |
+| `RENDER_FRONTEND_HOOK` | Secret | Deploy Hook của Static Site *(khi có frontend)* |
+| `DEPLOY_BRANCH` | Variable | Nhánh deploy nếu khác `main`, ví dụ `dev` *(tùy chọn)* |
+
+Deploy Hook có quyền kích hoạt deploy, nên phải giữ bí mật như mật khẩu. Nếu bị lộ, tạo lại hook trên Render. Web
+Service gói Free tự ngủ sau 15 phút không có request, request đầu tiên mất khoảng 1 phút để khởi động lại.
+
+## 12. Các điểm cần nhóm chốt
+
+File Handoff chưa quy định chi tiết các điểm dưới đây. Code hiện chọn như sau, chờ R1/R2/R3 xác nhận:
+
+| # | Đề xuất | Lý do |
+|---|---|---|
+| 1 | Thêm bảng `mart_review_window` bên cạnh `mart_aspect_window` | Màn Tổng quan cần số review và độ phủ AI của cả những review không nhắc khía cạnh nào |
+| 2 | Hai cột `scope` và `window_type` trong bảng Gold | R2 tính sẵn từng mức, API không phải cộng gộp hay chia lại tỷ lệ |
+| 3 | Bảng `prediction_set` có cờ `is_active` | R3 khai báo phiên bản AI đang dùng mà không phải sửa code backend |
+| 4 | Bảng `dim_aspect` và `aspect_applicability` | Lưu taxonomy của R3 ngay trong database |
+| 5 | Trả mã `GOLD_NOT_READY` (503) khi chưa có Gold | Không hiển thị số 0 thay cho dữ liệu chưa có |
+| 6 | Cảm xúc `mixed` có tính vào `negative_count` hay không | Chưa chốt. Dữ liệu minh họa hiện không tính |
+
+## 13. Dữ liệu và liêm chính học thuật
+
+- Dữ liệu nạp bởi `scripts.seed` (8 sản phẩm, 41 review, nhãn AI và số liệu Gold) là **dữ liệu minh họa viết tay**
+  để phát triển và kiểm thử. Không dùng số liệu này trong báo cáo hay khi trình bày kết quả. Khi đang hiển thị dữ
+  liệu này, `prediction_set_id` là `ps_seed_v2`.
+- Dữ liệu thật phải lấy từ nguồn được phép sử dụng, ghi rõ nguồn và giới hạn. Không đưa dữ liệu cá nhân lên
+  repository.
+- Mọi phần có sử dụng công cụ AI hỗ trợ phải được khai báo trong chương *Tuyên bố sử dụng công cụ AI* của báo cáo.

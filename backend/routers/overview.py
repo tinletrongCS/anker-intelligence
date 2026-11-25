@@ -1,4 +1,6 @@
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Query
 
 from dependencies.common import ActivePredictionSet, DbSession
 from schemas.base_schema import ERROR_RESPONSES, ApiResponse
@@ -14,5 +16,9 @@ router = APIRouter(prefix="/overview", tags=["Overview"])
     responses=ERROR_RESPONSES,
     summary="Màn Tổng quan: tổng review, coverage và các phàn nàn nổi bật",
 )
-def get_overview(db: DbSession, prediction_set_id: ActivePredictionSet):
-    return overview_service.get_overview(db, prediction_set_id)
+def get_overview(
+    db: DbSession,
+    prediction_set_id: ActivePredictionSet,
+    category_id: Annotated[str | None, Query(description="Lọc theo ngành, vd. wired_charger")] = None,
+):
+    return overview_service.get_overview(db, prediction_set_id, category_id)

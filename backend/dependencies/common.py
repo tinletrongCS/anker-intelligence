@@ -12,7 +12,7 @@ DbSession = Annotated[Session, Depends(get_db)]
 
 def get_active_prediction_set(db: DbSession) -> str | None:
     """prediction_set_id đang dùng: R3 khai báo trong bảng prediction_set (is_active)."""
-    return system_repository.get_active_prediction_set_id(db) or settings.DEFAULT_PREDICTION_SET_ID or None
+    return system_repository.get_active_prediction_set_id(db, settings.DEFAULT_PREDICTION_SET_ID)
 
 
 ActivePredictionSet = Annotated[str | None, Depends(get_active_prediction_set)]

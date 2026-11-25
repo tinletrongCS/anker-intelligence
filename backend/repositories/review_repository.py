@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from sqlalchemy import Row, Select, and_, case, func, not_, select
 from sqlalchemy.orm import Session
 
+from core.taxonomy import CATEGORY_ASPECTS
 from models import AbsaAspect, AbsaPrediction, Review, ReviewRevision
 
 
@@ -48,6 +49,7 @@ def _current_reviews(prediction_set_id: str | None, status_expr) -> Select:
             AbsaPrediction.error_message,
             status_expr.label("absa_status"),
         )
+        .where(Review.category_id.in_(CATEGORY_ASPECTS))
         .join(ReviewRevision, ReviewRevision.revision_id == Review.current_revision_id)
         .outerjoin(
             AbsaPrediction,
@@ -113,6 +115,7 @@ def aspects_by_prediction(db: Session, prediction_ids: list[int]) -> dict[int, l
 def count_pending(db: Session, prediction_set_id: str | None) -> int:
     stmt = (
         select(func.count(Review.review_id))
+        .where(Review.category_id.in_(CATEGORY_ASPECTS))
         .join(ReviewRevision, ReviewRevision.revision_id == Review.current_revision_id)
         .outerjoin(
             AbsaPrediction,

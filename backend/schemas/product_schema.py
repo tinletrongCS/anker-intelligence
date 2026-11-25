@@ -28,5 +28,7 @@ class ProductAspectItem(ORMModel):
 
 class ProductAspectsData(BaseModel):
     product_uid: str
+    product_name: str
+    category_id: str
     window: AggWindow
     items: list[ProductAspectItem]

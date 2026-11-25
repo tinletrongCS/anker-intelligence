@@ -50,6 +50,8 @@ def get_product_aspects(
 
     data = ProductAspectsData(
         product_uid=encode_uid(PRODUCT_PREFIX, product.product_id),
+        product_name=product.product_name,
+        category_id=product.category_id,
         window=window,
         items=[ProductAspectItem.model_validate(row) for row in rows],
     )

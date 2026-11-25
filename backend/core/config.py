@@ -25,8 +25,13 @@ class Settings(BaseSettings):
     DB_ECHO: bool = False
     MIGRATIONS_DIR: Path = PROJECT_ROOT / "database" / "migrations"
 
-    # Vite (React) chạy cổng 5173, Streamlit chạy cổng 8501
-    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:8501"]
+    # Vite dev 5173 (5174 khi 5173 bận), vite preview 4173, Streamlit 8501. Production đặt qua biến môi trường.
+    CORS_ORIGINS: list[str] = [
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://localhost:4173",
+        "http://localhost:8501",
+    ]
 
     DEFAULT_PAGE_LIMIT: int = 20
     MAX_PAGE_LIMIT: int = 100

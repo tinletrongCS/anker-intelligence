@@ -1,12 +1,17 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 .env
 node_modules/
 dist/
+/frontend/.cache/impeccable/
+/.impeccable/review/
+/.impeccable/config.local.json
 # Dữ liệu thô/Parquet không đưa lên repo (quy tắc dữ liệu của đề BTL)
 data/
 *.parquet
-docs/
+/docs/*
+!/docs/taxonomy_v2.json
