@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 
 import { API_BASE } from '../api/client';
 import type { Freshness, Taxonomy } from '../api/types';
@@ -9,15 +10,17 @@ import { DataTable } from '../components/DataTable';
 import { Icon } from '../components/Icon';
 import { PageHeader, usePageTitle } from '../components/Page';
 import { date, number } from '../lib/format.mjs';
-import { useLabels } from '../lib/labels';
 
 export function DataPage() {
   usePageTitle('Danh mục & tình trạng dữ liệu');
   useBreadcrumbs([{ label: 'Dữ liệu' }, { label: 'Danh mục & tình trạng' }]);
-  const labels = useLabels();
+  const [params, setParams] = useSearchParams();
   const freshness = useApi<Freshness>('/system/freshness');
   const taxonomy = useApi<Taxonomy>('/taxonomy');
   const docsUrl = API_BASE.replace(/\/api\/v1$/, '') + '/docs';
+  const data = taxonomy.data;
+  const category = data?.categories.find((row) => row.category_id === params.get('category_id'));
+  const aspect = data?.aspects.find((row) => row.aspect_id === params.get('aspect_id'));
 
   return (
     <div className="page">
@@ -55,19 +58,21 @@ export function DataPage() {
         <Card className="span-5" title="Nhóm sản phẩm" state={taxonomy} isEmpty={(d) => d.categories.length === 0}>
           {(d) => (
             <DataTable
-              rows={d.applicability}
+              rows={d.categories}
               rowKey={(r) => r.category_id}
               columns={[
                 {
                   key: 'c',
                   header: 'Nhóm',
                   render: (r) => (
-                    <Link className="cell-link" to={`/dashboard?category_id=${r.category_id}`}>
-                      {labels.category(r.category_id)}
-                    </Link>
+                    <button type="button" className="taxonomy-trigger" aria-haspopup="dialog"
+                      onClick={() => setParams({ category_id: r.category_id })}>
+                      {r.display_name}
+                    </button>
                   ),
                 },
-                { key: 'n', header: 'Số khía cạnh áp dụng', numeric: true, render: (r) => number(r.aspect_ids.length) },
+                { key: 'n', header: 'Số khía cạnh áp dụng', numeric: true,
+                  render: (r) => number(d.applicability.find((a) => a.category_id === r.category_id)?.aspect_ids.length ?? 0) },
               ]}
             />
           )}
@@ -85,7 +90,10 @@ export function DataPage() {
                   sortValue: (r) => r.display_name,
                   render: (r) => (
                     <>
-                      <strong>{r.display_name}</strong>
+                      <button type="button" className="taxonomy-trigger" aria-haspopup="dialog"
+                        onClick={() => setParams({ aspect_id: r.aspect_id })}>
+                        {r.display_name}
+                      </button>
                       <span className="cell-sub">{r.aspect_id}</span>
                     </>
                   ),
@@ -97,7 +105,7 @@ export function DataPage() {
                   render: (r) =>
                     d.applicability
                       .filter((a) => a.aspect_ids.includes(r.aspect_id))
-                      .map((a) => labels.category(a.category_id))
+                      .map((a) => d.categories.find((c) => c.category_id === a.category_id)?.display_name ?? a.category_id)
                       .join(', ') || '—',
                 },
               ]}
@@ -105,7 +113,68 @@ export function DataPage() {
           )}
         </Card>
       </div>
+      {data && (category || aspect) && (
+        <TaxonomyDetail data={data} category={category} aspect={aspect} onClose={() => setParams({}, { replace: true })} />
+      )}
     </div>
+  );
+}
+
+function TaxonomyDetail({ data, category, aspect, onClose }: {
+  data: Taxonomy;
+  category?: Taxonomy['categories'][number];
+  aspect?: Taxonomy['aspects'][number];
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  const applicable = data.applicability.find((row) => row.category_id === category?.category_id);
+  const rows = category
+    ? data.aspects.filter((a) => applicable?.aspect_ids.includes(a.aspect_id)).map((a) => ({
+        id: a.aspect_id, name: a.display_name, description: a.description,
+        categoryId: category.category_id, aspectId: a.aspect_id,
+      }))
+    : data.categories.filter((c) => data.applicability.some((row) =>
+        row.category_id === c.category_id && aspect && row.aspect_ids.includes(aspect.aspect_id)
+      )).map((c) => ({
+        id: c.category_id, name: c.display_name, description: null,
+        categoryId: c.category_id, aspectId: aspect!.aspect_id,
+      }));
+
+  return (
+    <dialog ref={dialog} className="taxonomy-dialog" aria-labelledby="taxonomy-title" onClose={onClose}>
+      <header>
+        <div>
+          <h2 id="taxonomy-title">{category?.display_name ?? aspect?.display_name}</h2>
+          <code>{category?.category_id ?? aspect?.aspect_id}</code>
+        </div>
+        <form method="dialog"><button className="icon-btn" aria-label="Đóng"><Icon name="close" /></button></form>
+      </header>
+      <div className="taxonomy-body">
+        {!category && aspect?.description && <p lang="en">{aspect.description}</p>}
+        <h3>{rows.length} {category ? 'khía cạnh áp dụng' : 'nhóm sản phẩm áp dụng'}</h3>
+        <ul>
+          {rows.map((row) => (
+            <li key={row.id}>
+              <div>
+                <strong>{row.name}</strong> <code>{row.id}</code>
+                {row.description && <p lang="en">{row.description}</p>}
+              </div>
+              <Link to={`/reviews?${new URLSearchParams({ category_id: row.categoryId, aspect_id: row.aspectId })}`}
+                aria-label={`Xem đánh giá về ${category ? row.name : aspect?.display_name} của ${category?.display_name ?? row.name}`}>
+                Xem đánh giá
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {category && <footer><Link className="btn" to={`/dashboard?${new URLSearchParams({ category_id: category.category_id })}`}>
+        <Icon name="dashboard" /> Mở dashboard nhóm
+      </Link></footer>}
+    </dialog>
   );
 }
 

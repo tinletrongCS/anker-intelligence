@@ -759,6 +759,71 @@ svg {
   color: var(--mb-text-tertiary);
 }
 
+.mb-table tr:has(.taxonomy-trigger) {
+  position: relative;
+}
+.mb-table tr:has(.taxonomy-trigger):hover {
+  background: var(--mb-brand-bg-hover);
+}
+.taxonomy-trigger {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--mb-brand-strong);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.taxonomy-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.taxonomy-dialog {
+  width: min(680px, calc(100% - 32px));
+  max-height: 85dvh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--mb-border);
+  border-radius: var(--mb-radius);
+  background: var(--mb-bg);
+  color: var(--mb-text-primary);
+  box-shadow: var(--mb-shadow-md);
+}
+.taxonomy-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.taxonomy-dialog::backdrop { background: rgb(28 40 48 / 45%); }
+.taxonomy-dialog header, .taxonomy-dialog footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+}
+.taxonomy-dialog header { border-bottom: 1px solid var(--mb-border-subtle); }
+.taxonomy-dialog footer { border-top: 1px solid var(--mb-border-subtle); }
+.taxonomy-dialog h2, .taxonomy-dialog h3, .taxonomy-dialog p { margin: 0; }
+.taxonomy-dialog h2 { font-size: 22px; }
+.taxonomy-dialog h3 { font-size: 15px; }
+.taxonomy-dialog code { font-size: 12px; color: var(--mb-text-secondary); overflow-wrap: anywhere; }
+.taxonomy-body { padding: 16px 20px; overflow-y: auto; overscroll-behavior: contain; }
+.taxonomy-body > p { margin-bottom: 16px; }
+.taxonomy-body ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.taxonomy-body li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--mb-border-subtle);
+}
+.taxonomy-body p { color: var(--mb-text-secondary); line-height: 1.5; }
+.taxonomy-body li p { margin-top: 4px; }
+.taxonomy-body li a { flex-shrink: 0; font-weight: 700; }
+
 .heat-cell {
   display: block;
   padding: 6px 8px;
