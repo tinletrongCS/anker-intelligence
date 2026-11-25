@@ -31,4 +31,5 @@ class PageParams:
         self.limit = limit
         self.cursor = cursor
 
+
 Pagination = Annotated[PageParams, Depends()]
