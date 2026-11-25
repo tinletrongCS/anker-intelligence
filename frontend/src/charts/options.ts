@@ -17,7 +17,7 @@ export const COLORS = {
   line: '#7172ad',
 };
 
-const FONT = 'Lato, system-ui, sans-serif';
+const FONT = '"Inter Variable", system-ui, sans-serif';
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
@@ -43,7 +43,7 @@ const tooltip = (trigger: 'axis' | 'item' = 'axis') => ({
   axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(80,158,227,0.07)' } },
 });
 
-const axisLabel = { color: COLORS.text2, fontSize: 12, fontWeight: 700, fontFamily: FONT };
+const axisLabel = { color: COLORS.text2, fontSize: 12, fontWeight: 500, fontFamily: FONT };
 
 const categoryAxis = (data: string[]) => ({
   type: 'category',
@@ -180,8 +180,8 @@ export function donutChart(slices: { name: string; value: number; color: string 
       left: '34%',
       top: '38%',
       textAlign: 'center',
-      textStyle: { fontSize: 26, fontWeight: 900, color: COLORS.text, fontFamily: FONT },
-      subtextStyle: { fontSize: 11, fontWeight: 700, color: COLORS.text2, fontFamily: FONT },
+      textStyle: { fontSize: 26, fontWeight: 650, color: COLORS.text, fontFamily: FONT },
+      subtextStyle: { fontSize: 11, fontWeight: 500, color: COLORS.text2, fontFamily: FONT },
       itemGap: 2,
     },
     tooltip: {

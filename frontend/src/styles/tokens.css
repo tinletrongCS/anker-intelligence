@@ -11,7 +11,7 @@
 
   --mb-text-primary: #303d46;
   --mb-text-secondary: #656f76;
-  --mb-text-tertiary: #939a9f;
+  --mb-text-tertiary: #65717a;
   --mb-text-white: #ffffff;
 
   --mb-border: #dcdfe0;
@@ -48,7 +48,7 @@
   --mb-radius: 8px;
   --mb-radius-sm: 6px;
 
-  --mb-font: 'Lato', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mb-font: 'Inter Variable', system-ui, 'Segoe UI', sans-serif;
   --mb-appbar-height: 52px;
   --mb-sidebar-width: 264px;
 }

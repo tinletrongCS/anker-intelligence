@@ -587,6 +587,15 @@ không tự deploy khi có commit mới; chỉ deploy khi CI đã đạt.
 | Biến môi trường | `DATABASE_URL` = chuỗi Session pooler của Supabase · `CORS_ORIGINS` = `["https://<frontend>.onrender.com"]` |
 | Static Site (frontend) | Root Directory `frontend` · Build `npm ci && npm run build` · Publish `dist` · Rewrite `/*` → `/index.html` |
 
+Trong **Static Site frontend → Redirects/Rewrites**, sửa dòng `/*` đang có (hoặc thêm nếu thiếu).
+Đặt **Destination** là `/index.html`, **Action** là **Rewrite**, rồi lưu. Nếu có các quy tắc
+riêng, đặt dòng `/*` ở cuối. React Router cần URL gốc để mở đúng trang và bộ lọc.
+
+Kiểm tra bằng `curl.exe -I "https://anker-intelligence-1.onrender.com/data?category_id=cable"`.
+Kết quả đúng là HTTP 200 ngay ở phản hồi đầu tiên. Nếu thấy HTTP 301 với `Location: /index.html`,
+hãy kiểm tra action của dòng đang khớp. Thử mở trực tiếp một URL chi tiết như `/products/p_001`
+và nhấn F5 để kiểm tra cả route nhiều cấp. [Quy tắc rewrite của Render](https://render.com/docs/redirects-rewrites)
+
 GitHub repository → **Settings → Secrets and variables → Actions**:
 
 | Tên | Loại | Giá trị |

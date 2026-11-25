@@ -147,6 +147,7 @@ function TaxonomyDetail({ data, category, aspect, onClose }: {
   return (
     <dialog ref={dialog} className="taxonomy-dialog" aria-labelledby="taxonomy-title" onClose={onClose}>
       <header>
+        <span className="taxonomy-symbol"><Icon name={category ? 'box' : 'table'} /></span>
         <div>
           <h2 id="taxonomy-title">{category?.display_name ?? aspect?.display_name}</h2>
           <code>{category?.category_id ?? aspect?.aspect_id}</code>
@@ -154,18 +155,21 @@ function TaxonomyDetail({ data, category, aspect, onClose }: {
         <form method="dialog"><button className="icon-btn" aria-label="Đóng"><Icon name="close" /></button></form>
       </header>
       <div className="taxonomy-body">
-        {!category && aspect?.description && <p lang="en">{aspect.description}</p>}
-        <h3>{rows.length} {category ? 'khía cạnh áp dụng' : 'nhóm sản phẩm áp dụng'}</h3>
-        <ul>
+        {!category && aspect?.description && <p className="taxonomy-definition" lang="en">{aspect.description}</p>}
+        <h3 id="taxonomy-list-heading">
+          {category ? 'Khía cạnh áp dụng' : 'Nhóm sản phẩm áp dụng'} <span>{rows.length}</span>
+        </h3>
+        <ul aria-labelledby="taxonomy-list-heading" className={category ? 'aspect-list' : undefined}>
           {rows.map((row) => (
             <li key={row.id}>
-              <div>
-                <strong>{row.name}</strong> <code>{row.id}</code>
-                {row.description && <p lang="en">{row.description}</p>}
+              <div className="taxonomy-name">
+                <strong>{row.name}</strong>
+                <code>{row.id}</code>
               </div>
-              <Link to={`/reviews?${new URLSearchParams({ category_id: row.categoryId, aspect_id: row.aspectId })}`}
+              {category && <p lang="en">{row.description}</p>}
+              <Link className="taxonomy-review" to={`/reviews?${new URLSearchParams({ category_id: row.categoryId, aspect_id: row.aspectId })}`}
                 aria-label={`Xem đánh giá về ${category ? row.name : aspect?.display_name} của ${category?.display_name ?? row.name}`}>
-                Xem đánh giá
+                Xem đánh giá <Icon name="chevronRight" />
               </Link>
             </li>
           ))}
