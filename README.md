@@ -107,7 +107,7 @@ Nguyên tắc xuyên suốt:
 | CI/CD (GitHub Actions → Render) | R4 | `.github/` | Đã có |
 | Kafka, collector, router, pg-sink | R1 | `ingestion/` *(đề xuất)* | Chưa có |
 | Bronze/Silver/Gold, Polars oracle, benchmark | R2 | `data_engineer/` | Đã có E01–E06 và bước sync Silver → `public`/Gold. Đã diễn tập trên dữ liệu thật, đối soát khớp |
-| Taxonomy, prompt, AI worker, đánh giá mô hình | R3 | `ai_model/` (nhánh `ai_model`) | Đang làm, chưa merge |
+| Taxonomy, prompt, AI worker, đánh giá mô hình | R3 | `ai_model/` | Đã có core AI và benchmark (Qwen3.5-2B, taxonomy_v2). Chưa có adapter Kafka, PG sink do R1 làm |
 | Dashboard (React + ECharts, phong cách Metabase) | R4 | `frontend/` | Đã có: 8 trang, chạy trên dữ liệu minh họa |
 
 Tiến độ chi tiết theo mã việc (D01–D06, E01–E06, M01–M06, W01–W06) được cập nhật ở sheet `01_Tien_do` của file
@@ -561,9 +561,10 @@ Quy ước Gold mà script đang tuân theo:
 Trong `backend/`, với `.env` trỏ tới Supabase:
 
 ```bash
-# Đăng ký và bật phiên bản mới. Kết quả của phiên bản cũ được giữ nguyên
+# Đăng ký và bật phiên bản mới, giá trị lấy từ ai_model/conf/runtime.toml [prediction_set].
+# Kết quả của phiên bản cũ được giữ nguyên
 python -m scripts.prediction_set register --id qwen35_2b_prompt_v1_taxonomy_v2 \
-    --model "Qwen/Qwen3.5-2B@<sha40>" --prompt prompt_v1 --activate
+    --model "Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc" --prompt prompt_v1 --activate
 
 # Chuyển lại một phiên bản đã đăng ký
 python -m scripts.prediction_set activate --id <prediction_set_id>
