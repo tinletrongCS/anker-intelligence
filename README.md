@@ -276,8 +276,8 @@ Quy tắc khi sửa frontend:
 
 | Chế độ | Lệnh | Phạm vi |
 |---|---|---|
-| SQLite in-memory | `pytest` | 35 test về API contract, endpoint dashboard, quy tắc nghiệp vụ và an toàn dữ liệu seed. Không cần Docker |
-| PostgreSQL | đặt `TEST_DATABASE_URL` rồi `pytest` | 35 test trên + 7 test ràng buộc chỉ PostgreSQL có (`UNIQUE NULLS NOT DISTINCT`, CHECK, cột generated, câu upsert của R1) |
+| SQLite in-memory | `pytest` | 41 test về API contract, endpoint dashboard, quy tắc nghiệp vụ, an toàn dữ liệu seed và script đối soát. Không cần Docker |
+| PostgreSQL | đặt `TEST_DATABASE_URL` rồi `pytest` | 41 test trên + 7 test ràng buộc chỉ PostgreSQL có (`UNIQUE NULLS NOT DISTINCT`, CHECK, cột generated, câu upsert của R1) |
 | Frontend | `npm test` trong `frontend/` | 10 test hàm định dạng và hiển thị |
 
 Ở chế độ PostgreSQL, mỗi test xóa schema `public` và chạy lại toàn bộ migration. Vì vậy phải dùng **database riêng
@@ -293,6 +293,32 @@ pytest
 Một số quy tắc được kiểm tra: review `pending` không có nhãn cảm xúc, tỷ lệ là `null` khi mẫu số bằng 0, nhóm
 chưa đủ mẫu không bị gắn cảnh báo, số trên trang sản phẩm khớp danh sách review, phân trang không trùng dòng,
 lỗi trả đúng định dạng.
+
+### Đối soát UI = API = Gold (T07)
+
+`scripts/check_consistency.py` gọi API qua HTTP và đọc thẳng bảng Gold bằng SQL thuần, không dùng code của backend.
+Script so từng số dashboard hiển thị với database và **chỉ đọc**, không ghi gì. Các mục được so:
+
+- API và script có đọc cùng một database không;
+- prediction set đang dùng;
+- Tổng quan, toàn bộ và theo từng nhóm sản phẩm;
+- khía cạnh bị chê nhiều nhất;
+- ma trận nhóm × khía cạnh;
+- sản phẩm;
+- xu hướng theo tuần và 28 ngày;
+- cảnh báo;
+- nhãn AI và bằng chứng của các review lấy mẫu (bằng chứng phải nằm trong nội dung review);
+- review đang chờ AI không có nhãn.
+
+```powershell
+cd backend
+# DATABASE_URL (trong .env) và --base-url phải trỏ tới CÙNG một database
+python -m scripts.check_consistency --base-url https://<api>.onrender.com/api/v1 --out ../evidence/t07_consistency.md
+```
+
+Mã thoát: `0` là khớp toàn bộ, `1` là có chỗ lệch hoặc API trả lỗi, `2` là không gọi được API. File Markdown xuất ra
+dùng làm minh chứng T07 trong sheet `01_Tien_do` và trong báo cáo. Phần "Thông tin thêm" của báo cáo (Gold cũ hơn
+dữ liệu thô, số review chờ AI thay đổi sau lần chạy Gold) chỉ để nhắc chạy lại job Gold, không tính là lỗi.
 
 ## 7. API
 
