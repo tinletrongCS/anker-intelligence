@@ -103,12 +103,12 @@ Nguyên tắc xuyên suốt:
 | Thành phần | Role | Thư mục | Trạng thái |
 |---|---|---|---|
 | Schema PostgreSQL, migration, dữ liệu minh họa | R4 | `database/`, `backend/scripts/` | Đã có |
-| REST API (FastAPI) | R4 | `backend/` | Đã có: 12 endpoint, chạy trên dữ liệu minh họa |
+| REST API (FastAPI) | R4 | `backend/` | Đã có: 12 endpoint, chạy trên dữ liệu thật (157 nghìn review), đối soát T07 khớp |
 | CI/CD (GitHub Actions → Render) | R4 | `.github/` | Đã có |
 | Kafka, collector, router, pg-sink | R1 | `ingestion/` *(đề xuất)* | Chưa có |
 | Bronze/Silver/Gold, Polars oracle, benchmark | R2 | `data_engineer/` | Đã có E01–E06 và bước sync Silver → `public`/Gold. Đã diễn tập trên dữ liệu thật, đối soát khớp |
 | Taxonomy, prompt, AI worker, đánh giá mô hình | R3 | `ai_model/` | Đã có core AI và benchmark (Qwen3.5-2B, taxonomy_v2). Chưa có adapter Kafka, PG sink do R1 làm |
-| Dashboard (React + ECharts, phong cách Metabase) | R4 | `frontend/` | Đã có: 8 trang, chạy trên dữ liệu minh họa |
+| Dashboard (React + ECharts, phong cách Metabase) | R4 | `frontend/` | Đã có: 8 trang, chạy trên dữ liệu thật. Màn khía cạnh, cảnh báo chờ kết quả AI |
 
 Tiến độ chi tiết theo mã việc (D01–D06, E01–E06, M01–M06, W01–W06) được cập nhật ở sheet `01_Tien_do` của file
 Handoff.
@@ -315,7 +315,7 @@ Script so từng số dashboard hiển thị với database và **chỉ đọc**
 ```powershell
 cd backend
 # DATABASE_URL (trong .env) và --base-url phải trỏ tới CÙNG một database
-python -m scripts.check_consistency --base-url https://<api>.onrender.com/api/v1 --out ../evidence/t07_consistency.md
+python -m scripts.check_consistency --base-url https://anker-intelligence-sa.onrender.com/api/v1 --out ../evidence/t07_consistency.md
 ```
 
 Mã thoát: `0` là khớp toàn bộ, `1` là có chỗ lệch hoặc API trả lỗi, `2` là không gọi được API. File Markdown xuất ra
@@ -397,7 +397,7 @@ lên (môi trường dev và CI dùng bản 16).
 |---|---|---|
 | Local | PostgreSQL trong `docker-compose` (`localhost:5436`) | Mỗi người tự dev và thử nghiệm, xóa tạo lại thoải mái |
 | CI | PostgreSQL 16 trong GitHub Actions | Kiểm tra migration và test trên mỗi PR |
-| Dùng chung | **Supabase** (region Singapore) | Dữ liệu thật của cả nhóm: R1 ghi review, R2 ghi Gold, Render đọc để demo |
+| Dùng chung | **Supabase** (region Singapore) | Dữ liệu thật của cả nhóm: R2 nạp review và Gold, R1 ghi kết quả AI, Render đọc để demo |
 
 **Kết nối tới Supabase.** Vào Supabase → **Connect** → chọn chuỗi **Session pooler** (cổng `5432`), dạng:
 
@@ -413,24 +413,27 @@ mã hóa.
 - Không dùng cổng `6543` (transaction mode), vì chế độ này không hỗ trợ prepared statement mà psycopg tự dùng.
 - Đặt chuỗi vào `backend/.env` (hoặc biến môi trường) và chia sẻ trong nhóm qua kênh riêng, không commit.
   Mật khẩu có ký tự `@ : / ? #` thì phải URL-encode.
-- R2 kết nối bằng JDBC:
-  `jdbc:postgresql://aws-<n>-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require`,
-  với user `postgres.<project-ref>`. Khi ghi, để ít partition (1–4) vì gói Free giới hạn số kết nối đồng thời.
+- Script của R2 (`data_engineer/src/*.py`) nhận chuỗi này qua biến `POSTGRES_DSN`.
 
-**Trạng thái:** DB chung đã được khởi tạo bằng migration `001`–`004` (PostgreSQL 17). Dữ liệu minh họa đã được
-xóa, đang chờ R2 nạp dữ liệu thật ([mục 9](#r2--nạp-dữ-liệu-thật-và-gold-lên-supabase)).
+**Trạng thái (26/11):** DB chung đã chạy migration `001`–`004` (PostgreSQL 17). Prediction set
+`qwen35_2b_prompt_v1_taxonomy_v2` đã được đăng ký và đang active. Đã nạp dữ liệu thật bằng script sync
+([mục 9](#r2--nạp-dữ-liệu-thật-và-gold-lên-supabase)): 273 sản phẩm, 157.377 review và Gold (`pipeline_run` số 5).
+Đối soát T07 trên Render khớp toàn bộ (`evidence/t07_consistency.md`). Chưa có kết quả AI, nên mọi review đang chờ AI
+và các màn khía cạnh, cảnh báo còn trống. Database dùng khoảng 180 MB trên 500 MB.
 Migration mới được áp dụng khi chạy `python -m scripts.init_db` với `backend/.env` trỏ tới Supabase. Container trên
 Render cũng tự chạy lệnh này mỗi lần khởi động.
 
 **Quy tắc với DB dùng chung:**
 
+- Dữ liệu chỉ vào qua script của từng role, schema chỉ đổi qua migration. **Không** chép bảng từ DB khác bằng công
+  cụ (DBeaver, pgAdmin...) và **không** gỡ ràng buộc hay index. Ngày 26/11 đã có một lần gỡ 22 ràng buộc để chép
+  Gold từ máy local lên, khiến script sync của R2 lỗi và Gold có thể bị ghi trùng. Lần đó đã khôi phục.
 - `init_db --reset` và `seed --force` bị chặn khi trỏ tới DB không phải local.
-- Có thể nạp dữ liệu minh họa (`python -m scripts.seed`) để demo giao diện khi chưa có dữ liệu thật. Lệnh này tự
-  từ chối nếu DB đã có dữ liệu của R1–R3. **Trước khi R1 bắt đầu ghi dữ liệu thật**, chạy
-  `python -m scripts.seed --clear` để xóa riêng dữ liệu minh họa.
+- Không nạp dữ liệu minh họa lên DB chung nữa: `python -m scripts.seed` tự từ chối vì đã có prediction set thật.
+  Muốn xem giao diện với dữ liệu minh họa thì dùng DB local.
 - Mọi bảng đều bật Row Level Security (migration `003`), nên Data API của Supabase không đọc hay ghi được dữ liệu
-  bằng anon key. Backend, pg-sink và Spark kết nối bằng user sở hữu bảng nên không bị ảnh hưởng. Bảng mới, kể cả
-  bảng tạm của Spark, cũng phải bật RLS.
+  bằng anon key. Backend và script của các role kết nối bằng user sở hữu bảng nên không bị ảnh hưởng. Bảng mới tạo
+  bằng migration cũng phải bật RLS. Bảng `TEMP` thì không cần, vì chỉ tồn tại trong phiên kết nối.
 - Gói Free tự tạm dừng project sau khoảng một tuần không có hoạt động (dữ liệu vẫn giữ). Khi đó vào dashboard
   Supabase bấm khôi phục.
 
@@ -454,12 +457,12 @@ erDiagram
 | Bảng | Bên ghi | Khóa chống trùng |
 |---|---|---|
 | `dim_category` | migration | `category_id` |
-| `dim_product` | R1 (catalog) | `product_key` |
-| `review`, `review_revision` | R1 (pg-sink) | `review_key`; `(review_id, content_hash)` |
-| `prediction_set` | AI | `prediction_set_id` |
+| `dim_product` | R2 (sync từ Silver) | `product_key` |
+| `review`, `review_revision` | R2 (sync từ Silver); R1 (pg-sink) với review mới | `review_key`; `(review_id, content_hash)` |
+| `prediction_set` | R3 (`scripts.prediction_set`) | `prediction_set_id` |
 | `dim_aspect`, `aspect_applicability` | migration theo taxonomy AI | khóa chính |
 | `absa_prediction`, `absa_aspect` | R1 (pg-sink, từ `absa.results.v1`) | `(revision_id, prediction_set_id)` |
-| `mart_review_window`, `mart_aspect_window`, `alert`, `pipeline_run` | R2 (Spark batch) | `UNIQUE NULLS NOT DISTINCT` theo cửa sổ thời gian và phạm vi |
+| `mart_review_window`, `mart_aspect_window`, `alert`, `pipeline_run` | R2 (`sync_silver_to_public_gold.py`) | `UNIQUE NULLS NOT DISTINCT` theo cửa sổ thời gian và phạm vi |
 
 ### Quy ước
 
@@ -480,17 +483,24 @@ review có revision mới và quay về `pending` cho tới khi được phân t
 **Mã định danh công khai** trên URL là `review_uid` (`rv_001`) và `product_uid` (`p_001`). `review_key` và thông
 tin người dùng không bao giờ xuất hiện trên URL.
 
-**Thay đổi schema** luôn là một file migration mới (`003_<mô-tả>.sql`, `004_...`). Không sửa file đã chạy, vì
+**Thay đổi schema** luôn là một file migration mới (file tiếp theo là `005_<mô-tả>.sql`). Không sửa file đã chạy, vì
 bảng `schema_migrations` đánh dấu file đó là đã áp dụng nên sẽ không chạy lại.
 
 ## 9. Hướng dẫn tích hợp cho từng role
 
-### R1 — ghi review và kết quả AI
+### R1 — ghi review mới và kết quả AI
+
+Review lịch sử (bộ CSV) do R2 nạp ([R2](#r2--nạp-dữ-liệu-thật-và-gold-lên-supabase)). R1 ghi review mới khi crawl
+live và ghi kết quả AI từ topic `absa.results.v1` (hợp đồng `absa_result_v1` trong `ai_model/src/contracts.py`).
+
+**`content_hash` = `md5(text)`** (hex chữ thường, UTF-8). `text` là `full_text_for_nlp`, hoặc `review_text_clean`
+nếu trường kia rỗng, đã bỏ khoảng trắng hai đầu. Script của R2 tính theo đúng quy tắc này. Tính khác đi thì một review
+cũ crawl lại sẽ bị coi là đã sửa nội dung, sinh revision mới và quay về trạng thái chờ AI.
 
 Ghi trong một transaction và chỉ commit Kafka offset **sau khi** transaction thành công:
 
 ```sql
--- 1. Review: giữ một dòng cho mỗi review_key
+-- 1. Review mới: giữ một dòng cho mỗi review_key
 INSERT INTO review (review_key, product_id, category_id, review_created_at)
 VALUES (...)
 ON CONFLICT (review_key) DO UPDATE SET updated_at = now()
@@ -503,16 +513,39 @@ ON CONFLICT (review_id, content_hash) DO NOTHING
 RETURNING revision_id;
 -- Có revision_id trả về: UPDATE review SET current_revision_id = <revision_id> WHERE review_id = <review_id>;
 
--- 3. Kết quả AI: lỗi không được ghi đè một kết quả ok
+-- 3. Kết quả AI: tìm revision theo review_key + content_hash của bản ghi kết quả.
+--    Lỗi không được ghi đè một kết quả ok.
 INSERT INTO absa_prediction (revision_id, prediction_set_id, status, error_message, predicted_at)
-VALUES (...)
+SELECT rr.revision_id, %(prediction_set_id)s, %(status)s, %(error_message)s, %(predicted_at)s
+FROM review r
+JOIN review_revision rr ON rr.review_id = r.review_id AND rr.content_hash = %(content_hash)s
+WHERE r.review_key = %(review_key)s
 ON CONFLICT (revision_id, prediction_set_id) DO UPDATE
 SET status = EXCLUDED.status, error_message = EXCLUDED.error_message, predicted_at = EXCLUDED.predicted_at
-WHERE absa_prediction.status <> 'ok';
+WHERE absa_prediction.status <> 'ok'
+RETURNING prediction_id;
+-- Không trả dòng nào: revision không tồn tại (ghi log) hoặc đã có kết quả ok (bỏ qua).
+
+-- 4. Khía cạnh: chỉ khi bước 3 trả về prediction_id và status = 'ok', mỗi phần tử predictions[] một dòng
+INSERT INTO absa_aspect (prediction_id, aspect_id, sentiment, evidence_text, evidence_grounded)
+VALUES (...);
 ```
 
-Cột `has_text` do database tự tính, không cần ghi. Các câu trên đã được kiểm tra trên PostgreSQL 16
-(`backend/tests/test_postgres_constraints.py`).
+Danh sách review cần gửi cho AI, tức các review đang chờ của prediction set active:
+
+```sql
+SELECT r.review_key, rr.content_hash, r.category_id, rr."text"
+FROM review r
+JOIN review_revision rr ON rr.revision_id = r.current_revision_id
+LEFT JOIN absa_prediction ap
+       ON ap.revision_id = rr.revision_id
+      AND ap.prediction_set_id = (SELECT prediction_set_id FROM prediction_set WHERE is_active)
+WHERE rr.has_text AND ap.prediction_id IS NULL;
+```
+
+Cột `has_text` do database tự tính, không cần ghi. Câu 2 và quy tắc "lỗi không ghi đè kết quả ok" của câu 3 có test
+trên PostgreSQL 16 (`backend/tests/test_postgres_constraints.py`). Câu 3–4 đầy đủ và câu lấy danh sách chờ AI đã chạy
+thử trên DB diễn tập có 157 nghìn review thật, với hai trường hợp: lỗi rồi thành công, thành công rồi lỗi đến muộn.
 
 ### R2 — nạp dữ liệu thật và Gold lên Supabase
 
@@ -521,11 +554,12 @@ Bronze/Silver nằm ở Postgres **local** của DE, Supabase chỉ nhận các 
 giới hạn 500 MB và chuyển database sang chỉ đọc khi vượt mức này.
 
 ```bash
-# 0. Một lần: Postgres và Kafka local (trong project/)
+# 0. Một lần: thư viện, Postgres và Kafka local (trong project/)
+pip install -r data_engineer/requirements.txt
 docker compose up -d db
 docker compose -f docker-compose.kafka.yml up -d kafka
 
-# 1. CSV -> Bronze/Silver (Postgres local) + Kafka. Khoảng 2 phút
+# 1. CSV của R1 (thư mục data/ cạnh project/, không commit) -> Bronze/Silver (Postgres local) + Kafka. Khoảng 2 phút
 export SILVER_DSN="postgresql://anker:anker@localhost:5436/anker_si"
 python data_engineer/src/bronze_silver_kafka_pg.py --pg-dsn "$SILVER_DSN" \
     --dim-csv ../data/dim_products.csv --reviews-csv ../data/prod_cleaned_reviews.csv
@@ -534,16 +568,22 @@ python data_engineer/src/bronze_silver_kafka_pg.py --pg-dsn "$SILVER_DSN" \
 export POSTGRES_DSN="postgresql://postgres.<project-ref>:<mật khẩu>@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require"
 python data_engineer/src/sync_silver_to_public_gold.py
 
-# Sau khi R3 ghi thêm kết quả AI: chỉ dựng lại Gold, khoảng 1 phút
+# Khi có thêm kết quả AI (R1 ghi) hoặc sau khi đổi prediction set: chỉ dựng lại Gold, khoảng 1 phút
 python data_engineer/src/sync_silver_to_public_gold.py --gold-only
 ```
 
-Trên PowerShell, thay `export X="..."` bằng `$env:X = "..."`. Khi có `SILVER_DSN`, bước 2 chép Silver vào một bảng
-tạm trên Supabase, bảng này tự mất sau khi chạy xong. Bước 2 cần một `prediction_set` đang active (xem R3).
+Trên PowerShell, thay `export X="..."` bằng `$env:X = "..."`. Mật khẩu có ký tự đặc biệt thì phải URL-encode
+([mục 8](#môi-trường-database)). Khi có `SILVER_DSN`, bước 2 chép Silver vào một bảng tạm trên Supabase, bảng này tự
+mất sau khi chạy xong. Bước 2 cần một `prediction_set` đang active, và set này đã được đăng ký sẵn (xem R3).
 
-- **Không** dùng `--replace-seed` trên Supabase: lệnh này `TRUNCATE` cả kết quả AI của R3.
+Sau bước 2, dashboard có số review theo nhóm, sản phẩm và thời gian. Mọi review ở trạng thái chờ AI, các màn khía
+cạnh và cảnh báo còn trống cho tới khi có kết quả AI và chạy lại `--gold-only`.
+
+- **Không** dùng `--replace-seed` trên Supabase: lệnh này `TRUNCATE` cả kết quả AI.
 - **Không** chạy `run_all.py --publish-pg` vào Supabase: E04 tạo bảng `mart_aspect_window`, `pipeline_run` trùng tên
   nhưng khác cấu trúc với bảng của API.
+- **Không** chép bảng từ DB local lên Supabase bằng công cụ, và không gỡ ràng buộc để chép cho được. Id và
+  prediction set ở máy local không khớp với Supabase. Script đã lo đủ phần upsert và Gold.
 - Chạy lại bao nhiêu lần cũng được. Upsert chỉ ghi những dòng thay đổi, còn Gold của `prediction_set` được xóa và ghi
   lại trong một transaction.
 - Nạp xong thì chạy đối soát ([mục 6](#đối-soát-ui--api--gold-t07)).
@@ -558,9 +598,13 @@ Quy ước Gold mà script đang tuân theo:
 
 ### R3 — khai báo phiên bản AI và taxonomy
 
+Phiên bản hiện tại `qwen35_2b_prompt_v1_taxonomy_v2` đã được đăng ký và đang active trên Supabase (26/11). Chỉ
+cần làm lại bước dưới khi đổi model, prompt hoặc taxonomy, và khi đó đổi luôn id (quy ước trong `runtime.toml`).
 Trong `backend/`, với `.env` trỏ tới Supabase:
 
 ```bash
+python -m scripts.prediction_set list   # xem set nào đang active
+
 # Đăng ký và bật phiên bản mới, giá trị lấy từ ai_model/conf/runtime.toml [prediction_set].
 # Kết quả của phiên bản cũ được giữ nguyên
 python -m scripts.prediction_set register --id qwen35_2b_prompt_v1_taxonomy_v2 \
@@ -684,7 +728,7 @@ File Handoff chưa quy định chi tiết các điểm dưới đây. Code hiệ
 | 3 | Bảng `prediction_set` có cờ `is_active` | R3 khai báo phiên bản AI đang dùng mà không phải sửa code backend |
 | 4 | Bảng `dim_aspect` và `aspect_applicability` | Lưu taxonomy của R3 ngay trong database |
 | 5 | Trả mã `GOLD_NOT_READY` (503) khi chưa có Gold | Không hiển thị số 0 thay cho dữ liệu chưa có |
-| 6 | Cảm xúc `mixed` có tính vào `negative_count` hay không | Chưa chốt. Dữ liệu minh họa hiện không tính |
+| 6 | Cảm xúc `mixed` có tính vào `negative_count` hay không | Chưa chốt. Dữ liệu minh họa và script Gold của R2 hiện chỉ đếm `negative` |
 
 ## 13. Dữ liệu và liêm chính học thuật
 
