@@ -1,0 +1,16 @@
+lakehouse/
+outputs/
+reports/
+tests/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+src/benchmark_spark_vs_polars.py
+src/publish_to_postgres.py
+src/sample_amazon2023.py
+src/spark_pipeline.py
+fixtures/amazon2023_sample/
+fixtures/reviews_raw.jsonl
+fixtures/absa_results.jsonl
+fixtures/build_e01_fixtures.py
