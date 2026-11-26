@@ -15,7 +15,8 @@ def require_gold(db: Session, prediction_set_id: str | None) -> MartReviewWindow
         raise AppError(
             503,
             "GOLD_NOT_READY",
-            "Chưa có số liệu Gold cho phiên bản AI đang dùng. Hãy chạy job Gold (E04) hoặc seed dữ liệu mẫu.",
+            "Chưa có số liệu Gold cho phiên bản AI đang dùng. "
+            "R2 cần chạy data_engineer/src/sync_silver_to_public_gold.py (README mục 9).",
         )
     return overall
 
