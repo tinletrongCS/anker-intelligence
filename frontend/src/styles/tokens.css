@@ -32,6 +32,11 @@
   --mb-warning: #e67d2d;
   --mb-warning-bg: rgba(242, 168, 111, 0.2);
   --mb-neutral-bg: #f2f2f3;
+  /* "Đang chờ AI" dùng vàng giống biểu đồ, để không lẫn với xanh dương của link */
+  --mb-pending: #f9d45c;
+  --mb-pending-bg: rgba(249, 212, 92, 0.3);
+  --mb-pending-text: #7d6300;
+  --mb-tooltip-bg: #2e353b;
 
   /* 8 màu biểu đồ mặc định của Metabase */
   --mb-accent0: #509ee3;

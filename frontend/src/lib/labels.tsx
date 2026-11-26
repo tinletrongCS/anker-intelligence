@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react';
 
 import type { Taxonomy } from '../api/types';
 import { useApi } from '../api/useApi';
+import type { IconName } from '../components/Icon';
 
 // Nhãn ngành của taxonomy v2 trong lúc tải API.
 const FALLBACK_CATEGORIES: Taxonomy['categories'] = [
@@ -11,6 +12,29 @@ const FALLBACK_CATEGORIES: Taxonomy['categories'] = [
   { category_id: 'wireless_charger', display_name: 'Sạc không dây' },
   { category_id: 'phone_case', display_name: 'Ốp điện thoại' },
 ];
+
+// Mỗi nhóm sản phẩm một màu cố định (lấy từ bảng màu biểu đồ của Metabase, bỏ xanh dương của thương hiệu và đỏ của
+// "chê" để không lẫn nghĩa). Dùng chung cho nhãn nhóm và biểu đồ chồng theo nhóm.
+const CATEGORY_COLORS: Record<string, string> = {
+  wired_charger: '#a989c5',
+  cable: '#4fb3b3',
+  power_bank: '#88bf4d',
+  wireless_charger: '#f2a86f',
+  phone_case: '#7172ad',
+};
+const OTHER_CATEGORY_COLOR = '#98a2a8';
+
+export const categoryColor = (id: string | null | undefined) => (id && CATEGORY_COLORS[id]) || OTHER_CATEGORY_COLOR;
+
+const CATEGORY_ICONS: Record<string, IconName> = {
+  wired_charger: 'plug',
+  wireless_charger: 'wireless',
+  power_bank: 'battery',
+  cable: 'cable',
+  phone_case: 'phone',
+};
+
+export const categoryIcon = (id: string | null | undefined): IconName => (id && CATEGORY_ICONS[id]) || 'box';
 
 const TaxonomyContext = createContext<Taxonomy | null>(null);
 

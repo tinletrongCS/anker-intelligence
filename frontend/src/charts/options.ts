@@ -177,8 +177,8 @@ export function donutChart(slices: { name: string; value: number; color: string 
     title: {
       text: number(total),
       subtext: totalLabel.toUpperCase(),
-      left: '34%',
-      top: '38%',
+      left: '50%',
+      top: '34%',
       textAlign: 'center',
       textStyle: { fontSize: 26, fontWeight: 650, color: COLORS.text, fontFamily: FONT },
       subtextStyle: { fontSize: 11, fontWeight: 500, color: COLORS.text2, fontFamily: FONT },
@@ -188,19 +188,21 @@ export function donutChart(slices: { name: string; value: number; color: string 
       ...tooltip('item'),
       formatter: (p: { name: string; value: number; color: string }) => tooltipRow(p.color, p.name, number(p.value)),
     },
+    // Chú thích nằm dưới, căn giữa: thẻ hẹp (span-4) không còn cắt chữ ở mép phải
     legend: {
       ...legend,
-      top: 'middle',
-      left: '68%',
-      orient: 'vertical',
-      itemGap: 12,
+      top: 'auto',
+      bottom: 0,
+      left: 'center',
+      orient: 'horizontal',
+      itemGap: 14,
       formatter: (name: string) => `${name}  ${number(slices.find((s) => s.name === name)?.value ?? 0)}`,
     },
     series: [
       {
         type: 'pie',
-        center: ['35%', '50%'],
-        radius: ['56%', '82%'],
+        center: ['50%', '44%'],
+        radius: ['50%', '72%'],
         avoidLabelOverlap: false,
         label: { show: false },
         itemStyle: { borderColor: '#fff', borderWidth: 2 },

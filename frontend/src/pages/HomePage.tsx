@@ -44,7 +44,7 @@ export function HomePage() {
             </span>
             <div>
               <strong>{entry.title}</strong>
-              <span>{entry.description}</span>
+              <span className="entity-description">{entry.description}</span>
             </div>
           </Link>
         ))}

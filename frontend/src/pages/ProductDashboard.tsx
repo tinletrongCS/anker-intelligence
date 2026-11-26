@@ -2,20 +2,23 @@ import { useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import type { Page, Product, ProductAspects, Review } from '../api/types';
-import { useApi } from '../api/useApi';
+import { useAllPages, useApi } from '../api/useApi';
 import { EChart } from '../charts/EChart';
 import { lineTrendChart, rowChart } from '../charts/options';
 import { useBreadcrumbs } from '../components/AppShell';
-import { EvidenceText, SentimentChips, Stars, StatusBadge } from '../components/Badges';
+import { CategoryTag, EvidenceText, Stars } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
 import { FilterWidget } from '../components/FilterWidget';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
+import { ReviewModal } from '../components/ReviewDetail';
 import { ErrorState } from '../components/States';
-import { date, number, percent, shortDate, windowLabel } from '../lib/format.mjs';
+import { Truncate } from '../components/Truncate';
+import { day, number, percent, shortDate, windowLabel } from '../lib/format.mjs';
 import { useLabels } from '../lib/labels';
 import { heatColor } from '../lib/scale.mjs';
-import { uniqueSorted, useSearchState } from '../lib/useSearchState';
+import { uniqueSorted, useModalParam, useSearchState } from '../lib/useSearchState';
+import { AiResult } from './ReviewsPage';
 
 export function ProductDashboard() {
   const { productUid = '' } = useParams();
@@ -24,7 +27,9 @@ export function ProductDashboard() {
   const [filters, setFilters] = useSearchState({ window: 'week' });
   const aspects = useApi<ProductAspects>(`/products/${encodeURIComponent(productUid)}/aspects`, { window: filters.window });
   const category = aspects.data?.category_id;
-  const products = useApi<Page<Product>>(category ? '/products' : null, { category_id: category, limit: 100 });
+  // Đủ mọi sản phẩm của nhóm: trước đây chỉ lấy 100 nên sản phẩm thứ 101 trở đi mất số liệu tổng
+  const products = useAllPages<Product>(category ? '/products' : null, { category_id: category });
+  const [openUid, openReview, closeReview] = useModalParam('review');
   const reviews = useApi<Page<Review>>('/reviews', { product_uid: productUid, limit: 5 });
   const product = products.data?.items.find((p) => p.product_uid === productUid);
   const name = aspects.data?.product_name ?? productUid;
@@ -74,11 +79,12 @@ export function ProductDashboard() {
     <div className="page">
       <PageHeader
         icon="box"
-        title={name}
+        title={<Truncate lines={2}>{name}</Truncate>}
         description={
-          <>
-            {labels.category(category)} · <span>{productUid}</span>
-          </>
+          <span className="page-meta">
+            <CategoryTag id={category} />
+            <span className="code">Mã sản phẩm: {productUid}</span>
+          </span>
         }
       />
       <DemoBanner meta={aspects.meta} />
@@ -154,9 +160,9 @@ export function ProductDashboard() {
               rowKey={(r) => `${r.window_start}-${r.aspect_id}`}
               maxHeight={360}
               columns={[
-                { key: 'w', header: 'Kỳ bắt đầu', nowrap: true, render: (r) => r.window_start, sortValue: (r) => r.window_start },
+                { key: 'w', header: 'Kỳ bắt đầu', nowrap: true, render: (r) => day(r.window_start), sortValue: (r) => r.window_start },
                 { key: 'a', header: 'Khía cạnh', render: (r) => labels.aspect(r.aspect_id), sortValue: (r) => labels.aspect(r.aspect_id) },
-                { key: 't', header: 'Có nội dung', numeric: true, render: (r) => number(r.text_review_count) },
+                { key: 't', header: 'Có nội dung', numeric: true, sortValue: (r) => r.text_review_count, render: (r) => number(r.text_review_count) },
                 { key: 'm', header: 'Lượt nhắc', numeric: true, render: (r) => number(r.mention_count), sortValue: (r) => r.mention_count },
                 { key: 'n', header: 'Lượt chê', numeric: true, render: (r) => number(r.negative_count), sortValue: (r) => r.negative_count },
                 {
@@ -193,23 +199,47 @@ export function ProductDashboard() {
             <DataTable
               rows={d.items}
               rowKey={(r) => r.review_uid}
-              onRowClick={(r) => navigate(`/reviews/${r.review_uid}`)}
+              onRowClick={(r) => openReview(r.review_uid)}
+              activeRowKey={openUid}
+              layout="fixed"
+              rowHeight={64}
+              minWidth={760}
               footer={<Link to={`/reviews?product_uid=${productUid}`}>Xem tất cả đánh giá của sản phẩm</Link>}
               columns={[
-                { key: 'd', header: 'Ngày', nowrap: true, render: (r) => (r.review_created_at ? date(r.review_created_at) : '—') },
-                { key: 's', header: 'Sao', render: (r) => <Stars value={r.rating} /> },
-                { key: 't', header: 'Nội dung', render: (r) => <div className="review-text"><EvidenceText text={r.text} predictions={r.predictions} /></div> },
+                { key: 'd', header: 'Ngày đăng', width: 108, nowrap: true, sortValue: (r) => r.review_created_at, render: (r) => day(r.review_created_at) },
+                { key: 's', header: 'Sao', width: 96, sortValue: (r) => r.rating, render: (r) => <Stars value={r.rating} /> },
+                {
+                  key: 't',
+                  header: 'Nội dung',
+                  render: (r) =>
+                    r.text ? (
+                      <Truncate lines={2} tip={r.text}>
+                        <EvidenceText text={r.text} predictions={r.predictions} />
+                      </Truncate>
+                    ) : (
+                      <span className="muted">Không có nội dung</span>
+                    ),
+                },
                 {
                   key: 'l',
-                  header: 'Nhãn AI',
-                  render: (r) =>
-                    r.absa_status === 'ok' ? <SentimentChips predictions={r.predictions} /> : <StatusBadge value={r.absa_status} />,
+                  header: 'Kết quả AI',
+                  width: 200,
+                  render: (r) => <AiResult status={r.absa_status} predictions={r.predictions} />,
                 },
               ]}
             />
           )}
         </Card>
       </div>
+
+      {openUid && (
+        <ReviewModal
+          reviewUid={openUid}
+          siblings={(reviews.data?.items ?? []).map((r) => r.review_uid)}
+          onNavigate={openReview}
+          onClose={closeReview}
+        />
+      )}
     </div>
   );
 }

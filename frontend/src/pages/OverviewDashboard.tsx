@@ -1,20 +1,20 @@
 import { useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-import { clearApiCache, useApi } from '../api/useApi';
+import { clearApiCache, useAllPages, useApi } from '../api/useApi';
 import type { Alert, AspectTrend, MatrixItem, Overview, ReviewTrend } from '../api/types';
 import { EChart, type ChartClick } from '../charts/EChart';
 import { barChart, COLORS, donutChart, lineTrendChart, rowChart, statusComboChart } from '../charts/options';
 import { useBreadcrumbs } from '../components/AppShell';
-import { AlertBadge } from '../components/Badges';
+import { AlertBadge, CategoryTag } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
 import { FilterWidget } from '../components/FilterWidget';
 import { Icon } from '../components/Icon';
 import { DemoBanner, PageHeader, Tabs, usePageTitle } from '../components/Page';
 import { ErrorState } from '../components/States';
-import { number, percent, rate, shortDate, windowLabel } from '../lib/format.mjs';
-import { useLabels } from '../lib/labels';
+import { number, percent, shortDate, windowLabel } from '../lib/format.mjs';
+import { categoryColor, useLabels } from '../lib/labels';
 import { alertHeatColor, heatColor } from '../lib/scale.mjs';
 import { uniqueSorted, useSearchState } from '../lib/useSearchState';
 
@@ -38,7 +38,8 @@ export function OverviewDashboard() {
 
   const overview = useApi<Overview>('/overview', { category_id: category });
   const reviewTrend = useApi<ReviewTrend>('/trends/reviews', { category_id: category, window: filters.window });
-  const alerts = useApi<{ items: Alert[] }>('/alerts', { category_id: category, limit: 100 });
+  // Đủ mọi trang để số "Xem tất cả N mục" đúng
+  const alerts = useAllPages<Alert>('/alerts', { category_id: category });
   const matrix = useApi<{ items: MatrixItem[] }>(tab === 'khia-canh' ? '/aspects/matrix' : null, {
     category_id: category,
   });
@@ -128,7 +129,7 @@ function OverviewTab({
 }: {
   overview: ReturnType<typeof useApi<Overview>>;
   reviewTrend: ReturnType<typeof useApi<ReviewTrend>>;
-  alerts: ReturnType<typeof useApi<{ items: Alert[] }>>;
+  alerts: ReturnType<typeof useAllPages<Alert>>;
   category: string;
   onComplaintClick: (aspectId: string) => void;
 }) {
@@ -203,10 +204,11 @@ function OverviewTab({
             maxHeight={300}
             columns={[
               { key: 'w', header: 'Kỳ bắt đầu', nowrap: true, render: (r) => r.window_start, sortValue: (r) => r.window_start },
-              { key: 'p', header: 'Đã phân tích', numeric: true, render: (r) => number(r.predicted_count) },
-              { key: 'q', header: 'Đang chờ AI', numeric: true, render: (r) => number(r.pending_count) },
-              { key: 'e', header: 'Lỗi AI', numeric: true, render: (r) => number(r.error_count) },
-              { key: 'c', header: 'Độ phủ AI', numeric: true, render: (r) => rate(r.predicted_coverage, r.text_review_count) },
+              { key: 'p', header: 'Đã phân tích', numeric: true, sortValue: (r) => r.predicted_count, render: (r) => number(r.predicted_count) },
+              { key: 'q', header: 'Đang chờ AI', numeric: true, sortValue: (r) => r.pending_count, render: (r) => number(r.pending_count) },
+              { key: 'e', header: 'Lỗi AI', numeric: true, sortValue: (r) => r.error_count, render: (r) => number(r.error_count) },
+              { key: 'n', header: 'Có nội dung', numeric: true, sortValue: (r) => r.text_review_count, render: (r) => number(r.text_review_count) },
+              { key: 'c', header: 'Độ phủ AI', numeric: true, sortValue: (r) => r.predicted_coverage, render: (r) => percent(r.predicted_coverage) },
             ]}
           />
         )}
@@ -244,9 +246,9 @@ function OverviewTab({
             rows={d.top_complaints}
             rowKey={(r) => r.aspect_id}
             columns={[
-              { key: 'a', header: 'Khía cạnh', render: (r) => labels.aspect(r.aspect_id) },
-              { key: 'n', header: 'Lượt chê', numeric: true, render: (r) => number(r.negative_count) },
-              { key: 'm', header: 'Lượt nhắc', numeric: true, render: (r) => number(r.mention_count) },
+              { key: 'a', header: 'Khía cạnh', sortValue: (r) => labels.aspect(r.aspect_id), render: (r) => labels.aspect(r.aspect_id) },
+              { key: 'n', header: 'Lượt chê', numeric: true, sortValue: (r) => r.negative_count, render: (r) => number(r.negative_count) },
+              { key: 'm', header: 'Lượt nhắc', numeric: true, sortValue: (r) => r.mention_count, render: (r) => number(r.mention_count) },
             ]}
           />
         )}
@@ -298,26 +300,29 @@ function AlertTable({ items, total }: { items: Alert[]; total: number }) {
         {
           key: 'a',
           header: 'Khía cạnh',
-          render: (r) => (
-            <>
-              <span className="cell-link">{labels.aspect(r.aspect_id)}</span>
-              <span className="cell-sub">{labels.category(r.category_id)}</span>
-            </>
-          ),
+          sortValue: (r) => labels.aspect(r.aspect_id),
+          render: (r) => <span className="cell-strong">{labels.aspect(r.aspect_id)}</span>,
         },
+        { key: 'c', header: 'Nhóm', sortValue: (r) => labels.category(r.category_id), render: (r) => <CategoryTag id={r.category_id} /> },
         {
           key: 'r',
           header: 'Tỷ lệ chê',
           numeric: true,
+          sortValue: (r) => r.negative_rate,
           render: (r) => (
             <span className="heat-cell" style={{ background: alertHeatColor(r.negative_rate, r.status) ?? undefined }}>
               {percent(r.negative_rate)}
-              <small>N={r.support_n}</small>
             </span>
           ),
         },
-        { key: 'b', header: 'Lịch sử', numeric: true, render: (r) => percent(r.baseline) },
-        { key: 's', header: 'Trạng thái', render: (r) => <AlertBadge value={r.status} /> },
+        { key: 'n', header: 'Số mẫu', numeric: true, sortValue: (r) => r.support_n, render: (r) => number(r.support_n) },
+        { key: 'b', header: 'Lịch sử', numeric: true, sortValue: (r) => r.baseline, render: (r) => percent(r.baseline) },
+        {
+          key: 's',
+          header: 'Trạng thái',
+          sortValue: (r) => ['emerging', 'watch', 'insufficient_sample'].indexOf(r.status),
+          render: (r) => <AlertBadge value={r.status} />,
+        },
       ]}
     />
   );
@@ -336,10 +341,11 @@ function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ it
     () =>
       barChart(
         aspects.map((a) => labels.aspect(a)),
-        categories.map((c, index) => ({
+        categories.map((c) => ({
           name: labels.category(c),
           data: aspects.map((a) => cell(c, a)?.negative_count ?? null),
-          color: COLORS.accents[index % COLORS.accents.length],
+          // Cùng màu với nhãn nhóm ở mọi trang
+          color: categoryColor(c),
         })),
         { stacked: true },
       ),

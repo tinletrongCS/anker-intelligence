@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { ApiError, apiGet, buildUrl, type Params } from './client';
-import type { ApiResponse, Meta } from './types';
+import type { ApiResponse, Meta, Page } from './types';
 
 export type ApiState<T> = {
   data: T | null;
@@ -19,12 +19,17 @@ export function clearApiCache() {
   cache.clear();
 }
 
-/** Gọi một endpoint GET. path = null thì không gọi (dùng khi thiếu tham số bắt buộc). */
-export function useApi<T>(path: string | null, params: Params = {}): ApiState<T> {
-  const key = path === null ? null : buildUrl(path, params);
-  const cached = key ? (cache.get(key) as { at: number; value: ApiResponse<T> } | undefined) : undefined;
-  const fresh = cached && Date.now() - cached.at < CACHE_TTL_MS ? cached.value : null;
+const readCache = <T,>(key: string | null) => {
+  const hit = key ? (cache.get(key) as { at: number; value: ApiResponse<T> } | undefined) : undefined;
+  return hit && Date.now() - hit.at < CACHE_TTL_MS ? hit.value : null;
+};
 
+/** Phần chung của useApi và useAllPages: cache, hủy request cũ, giữ dữ liệu cũ khi tải lại. */
+function useCachedRequest<T>(
+  key: string | null,
+  load: (signal: AbortSignal) => Promise<ApiResponse<T>>,
+): ApiState<T> {
+  const fresh = readCache<T>(key);
   const [state, setState] = useState<Omit<ApiState<T>, 'reload'>>({
     data: fresh?.data ?? null,
     meta: fresh?.meta ?? null,
@@ -34,19 +39,19 @@ export function useApi<T>(path: string | null, params: Params = {}): ApiState<T>
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    if (key === null || path === null) {
+    if (key === null) {
       setState({ data: null, meta: null, error: null, loading: false });
       return;
     }
-    const hit = cache.get(key) as { at: number; value: ApiResponse<T> } | undefined;
-    if (version === 0 && hit && Date.now() - hit.at < CACHE_TTL_MS) {
-      setState({ data: hit.value.data, meta: hit.value.meta, error: null, loading: false });
+    const hit = readCache<T>(key);
+    if (version === 0 && hit) {
+      setState({ data: hit.data, meta: hit.meta, error: null, loading: false });
       return;
     }
     const controller = new AbortController();
     // Giữ dữ liệu cũ trong lúc tải lại (thẻ biểu đồ mờ đi thay vì nhấp nháy trống)
     setState((previous) => ({ ...previous, error: null, loading: true }));
-    apiGet<T>(path, params, controller.signal)
+    load(controller.signal)
       .then((response) => {
         cache.set(key, { at: Date.now(), value: response as ApiResponse<unknown> });
         setState({ data: response.data, meta: response.meta, error: null, loading: false });
@@ -57,6 +62,7 @@ export function useApi<T>(path: string | null, params: Params = {}): ApiState<T>
         setState({ data: null, meta: null, error: apiError, loading: false });
       });
     return () => controller.abort();
+    // load đổi mỗi lần render; key đã mô tả đủ request nên chỉ theo dõi key
   }, [key, version]);
 
   const reload = useCallback(() => {
@@ -65,4 +71,34 @@ export function useApi<T>(path: string | null, params: Params = {}): ApiState<T>
   }, [key]);
 
   return { ...state, reload };
+}
+
+/** Gọi một endpoint GET. path = null thì không gọi (dùng khi thiếu tham số bắt buộc). */
+export function useApi<T>(path: string | null, params: Params = {}): ApiState<T> {
+  const key = path === null ? null : buildUrl(path, params);
+  return useCachedRequest<T>(key, (signal) => apiGet<T>(path!, params, signal));
+}
+
+// Chặn vòng lặp vô hạn nếu API trả cursor lỗi: 50 trang × 100 = 5.000 bản ghi
+const MAX_PAGES = 50;
+
+/**
+ * Gọi endpoint phân trang bằng cursor và gom đủ mọi trang (API giới hạn 100 bản ghi mỗi trang).
+ * Dùng cho danh sách nhỏ cần hiện đủ, vd. 273 sản phẩm. Kết quả có next_cursor = null.
+ */
+export function useAllPages<T>(path: string | null, params: Params = {}): ApiState<Page<T>> {
+  const key = path === null ? null : `${buildUrl(path, params)}#all`;
+  return useCachedRequest<Page<T>>(key, async (signal) => {
+    const items: T[] = [];
+    let cursor: string | null = null;
+    let meta: Meta | null = null;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const response: ApiResponse<Page<T>> = await apiGet<Page<T>>(path!, { ...params, limit: 100, cursor }, signal);
+      items.push(...response.data.items);
+      meta = response.meta;
+      cursor = response.data.next_cursor;
+      if (!cursor) break;
+    }
+    return { data: { items, next_cursor: null }, meta: meta! };
+  });
 }
