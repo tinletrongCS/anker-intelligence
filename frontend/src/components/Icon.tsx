@@ -18,12 +18,19 @@ export type IconName =
   | 'check'
   | 'sortAsc'
   | 'sortDesc'
+  | 'sort'
   | 'chart'
   | 'warning'
   | 'box'
   | 'calendar'
   | 'filter'
-  | 'external';
+  | 'external'
+  // Icon của 5 nhóm sản phẩm (tự vẽ, cùng nét với bộ icon trên)
+  | 'plug'
+  | 'wireless'
+  | 'battery'
+  | 'cable'
+  | 'phone';
 
 const paths: Record<IconName, ReactNode> = {
   home: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />,
@@ -81,6 +88,7 @@ const paths: Record<IconName, ReactNode> = {
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   sortAsc: <path d="m7 14 5-5 5 5" />,
   sortDesc: <path d="m7 10 5 5 5-5" />,
+  sort: <path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4" />,
   chart: (
     <>
       <path d="M4 20V4M4 20h16" />
@@ -107,6 +115,37 @@ const paths: Record<IconName, ReactNode> = {
   ),
   filter: <path d="M4 5h16l-6.5 7.5V19l-3 1.5v-8z" />,
   external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
+  // Sạc có dây: phích cắm hai chân
+  plug: <path d="M9 2.5v4.5M15 2.5v4.5M6.5 7h11v3.5a5.5 5.5 0 0 1-11 0zM12 16v5.5" />,
+  // Sạc không dây: đế sạc và sóng
+  wireless: (
+    <>
+      <path d="M5.5 9.5a9 9 0 0 1 13 0M8.3 12.3a5 5 0 0 1 7.4 0" />
+      <rect x="4" y="17" width="16" height="4" rx="2" />
+    </>
+  ),
+  // Pin dự phòng: thân pin có tia sét
+  battery: (
+    <>
+      <rect x="2.5" y="7" width="17" height="10" rx="2.2" />
+      <path d="M22 10.5v3M11.8 9.2 9.4 12.4h3.4l-2.4 3.2" />
+    </>
+  ),
+  // Cáp sạc: hai đầu cắm nối bằng dây
+  cable: (
+    <>
+      <rect x="4.5" y="2.5" width="6" height="6.5" rx="1.5" />
+      <rect x="13.5" y="15" width="6" height="6.5" rx="1.5" />
+      <path d="M7.5 9v3.5a4 4 0 0 0 4 4h2" />
+    </>
+  ),
+  // Ốp điện thoại: điện thoại có cụm camera
+  phone: (
+    <>
+      <rect x="6" y="2.5" width="12" height="19" rx="3" />
+      <path d="M8.8 5.6h2.2M10.5 18.5h3" />
+    </>
+  ),
 };
 
 export function Icon({ name, title }: { name: IconName; title?: string }) {

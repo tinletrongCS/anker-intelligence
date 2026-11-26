@@ -3,7 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 
 import type { Freshness } from '../api/types';
 import { useApi } from '../api/useApi';
-import { date } from '../lib/format.mjs';
+import { date, number } from '../lib/format.mjs';
 import { Icon, LogoMark, type IconName } from './Icon';
 
 export type Crumb = { label: string; to?: string };
@@ -137,7 +137,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
             {freshness.data ? (
               <Link className="sidebar-footer" to="/reviews?status=pending">
-                {freshness.data.pending_count} đánh giá đang chờ AI
+                {number(freshness.data.pending_count)} đánh giá đang chờ AI
               </Link>
             ) : (
               <span className="sidebar-footer">Đang tải trạng thái dữ liệu…</span>

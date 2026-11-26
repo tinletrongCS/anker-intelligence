@@ -19,13 +19,31 @@ export const percent = (value, digits = 1) => {
 /** Tỷ lệ luôn đi kèm số mẫu N; tỷ lệ null hiển thị "—". */
 export const rate = (value, n) => `${percent(value)} · N=${n ?? '—'}`;
 
-const dateTimeFormat = new Intl.DateTimeFormat('vi-VN', {
+// Tự ghép dd/MM/yyyy HH:mm: kiểu "short" của vi-VN đặt giờ trước ngày và năm 2 chữ số ("00:43 23/8/21"), khó đọc.
+const dateParts = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Ho_Chi_Minh',
-  dateStyle: 'short',
-  timeStyle: 'short',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
 });
+const partsOf = (value) => Object.fromEntries(dateParts.formatToParts(new Date(value)).map((p) => [p.type, p.value]));
 
-export const date = (value) => (value ? dateTimeFormat.format(new Date(value)) : 'Chưa có số liệu tổng hợp');
+/** Thời điểm theo giờ Việt Nam: "23/08/2021 00:43". */
+export const date = (value) => {
+  if (!value) return 'Chưa có số liệu tổng hợp';
+  const p = partsOf(value);
+  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
+};
+
+/** Chỉ ngày, theo giờ Việt Nam: "23/08/2021". */
+export const day = (value) => {
+  if (!value) return '—';
+  const p = partsOf(value);
+  return `${p.day}/${p.month}/${p.year}`;
+};
 
 /** "2026-11-16" → "16/11" (ngày của cửa sổ thời gian, không đổi múi giờ). */
 export const shortDate = (value) => {

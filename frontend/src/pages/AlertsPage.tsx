@@ -1,15 +1,16 @@
 import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-import type { Alert } from '../api/types';
-import { useApi } from '../api/useApi';
+import type { Alert, Product } from '../api/types';
+import { useAllPages } from '../api/useApi';
 import { useBreadcrumbs } from '../components/AppShell';
-import { AlertBadge } from '../components/Badges';
+import { AlertBadge, CategoryTag } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
 import { FilterWidget } from '../components/FilterWidget';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
-import { alertStatus, number, percent } from '../lib/format.mjs';
+import { Truncate } from '../components/Truncate';
+import { alertStatus, day, number, percent } from '../lib/format.mjs';
 import { useLabels } from '../lib/labels';
 import { alertHeatColor } from '../lib/scale.mjs';
 import { useSearchState } from '../lib/useSearchState';
@@ -22,7 +23,13 @@ export function AlertsPage() {
   const labels = useLabels();
   const navigate = useNavigate();
   const [filters, setFilters] = useSearchState({ category_id: '', status: '' });
-  const alerts = useApi<{ items: Alert[] }>('/alerts', { category_id: filters.category_id, limit: 100 });
+  // Đủ mọi trang: cảnh báo theo sản phẩm có thể nhiều hơn 100 mục
+  const alerts = useAllPages<Alert>('/alerts', { category_id: filters.category_id });
+  const products = useAllPages<Product>('/products', { category_id: filters.category_id });
+  const productNames = useMemo(
+    () => new Map((products.data?.items ?? []).map((p) => [p.product_uid, p.product_name])),
+    [products.data],
+  );
 
   const all = alerts.data?.items ?? [];
   const rows = useMemo(
@@ -36,7 +43,7 @@ export function AlertsPage() {
       <PageHeader
         icon="bell"
         title="Cảnh báo phàn nàn"
-        description="So sánh tỷ lệ chê của kỳ mới nhất với các kỳ trước. Nhóm chưa đủ số mẫu chỉ được theo dõi, không bị gắn cảnh báo."
+        description="So sánh tỷ lệ chê của kỳ mới nhất với các kỳ trước. Nhóm chưa đủ số mẫu chỉ được theo dõi, không bị gắn cảnh báo. Bấm vào một dòng để xem các đánh giá chê."
       />
       <DemoBanner meta={alerts.meta} />
       <div className="filter-bar">
@@ -76,37 +83,84 @@ export function AlertsPage() {
               rows={rows}
               rowKey={(r) => String(r.alert_id)}
               onRowClick={(r) =>
-                navigate(`/reviews?category_id=${r.category_id}&aspect_id=${r.aspect_id}&sentiment=negative`)
+                navigate(
+                  `/reviews?${new URLSearchParams({
+                    category_id: r.category_id,
+                    aspect_id: r.aspect_id,
+                    sentiment: 'negative',
+                    ...(r.product_uid ? { product_uid: r.product_uid } : {}),
+                  })}`,
+                )
               }
+              layout="fixed"
+              rowHeight={52}
+              minWidth={1420}
               columns={[
-                { key: 's', header: 'Trạng thái', render: (r) => <AlertBadge value={r.status} />, sortValue: (r) => STATUSES.indexOf(r.status) },
+                {
+                  key: 's',
+                  header: 'Trạng thái',
+                  width: 150,
+                  render: (r) => <AlertBadge value={r.status} />,
+                  sortValue: (r) => STATUSES.indexOf(r.status),
+                },
                 {
                   key: 'a',
                   header: 'Khía cạnh',
+                  width: 160,
                   sortValue: (r) => labels.aspect(r.aspect_id),
-                  render: (r) => (
-                    <>
-                      <span className="cell-link">{labels.aspect(r.aspect_id)}</span>
-                      <span className="cell-sub">
-                        {labels.category(r.category_id)}
-                        {r.product_uid && (
-                          <>
-                            {' · '}
-                            <Link to={`/products/${r.product_uid}`} onClick={(e) => e.stopPropagation()}>
-                              {r.product_uid}
-                            </Link>
-                          </>
-                        )}
-                      </span>
-                    </>
-                  ),
+                  render: (r) => <Truncate className="cell-strong">{labels.aspect(r.aspect_id)}</Truncate>,
                 },
-                { key: 'w', header: 'Kỳ bắt đầu', nowrap: true, render: (r) => r.window_start, sortValue: (r) => r.window_start },
-                { key: 'n', header: 'Số mẫu', numeric: true, render: (r) => number(r.support_n), sortValue: (r) => r.support_n },
-                { key: 'x', header: 'Lượt chê', numeric: true, render: (r) => number(r.negative_count), sortValue: (r) => r.negative_count },
+                {
+                  key: 'c',
+                  header: 'Nhóm',
+                  width: 150,
+                  sortValue: (r) => labels.category(r.category_id),
+                  render: (r) => <CategoryTag id={r.category_id} />,
+                },
+                {
+                  key: 'p',
+                  header: 'Sản phẩm',
+                  sortValue: (r) => (r.product_uid ? (productNames.get(r.product_uid) ?? r.product_uid) : ''),
+                  render: (r) =>
+                    r.product_uid ? (
+                      <Link
+                        to={`/products/${encodeURIComponent(r.product_uid)}`}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <Truncate>{productNames.get(r.product_uid) ?? r.product_uid}</Truncate>
+                      </Link>
+                    ) : (
+                      <span className="muted">Cả nhóm</span>
+                    ),
+                },
+                {
+                  key: 'w',
+                  header: 'Kỳ bắt đầu',
+                  width: 110,
+                  nowrap: true,
+                  render: (r) => day(r.window_start),
+                  sortValue: (r) => r.window_start,
+                },
+                {
+                  key: 'n',
+                  header: 'Số mẫu',
+                  width: 90,
+                  numeric: true,
+                  render: (r) => number(r.support_n),
+                  sortValue: (r) => r.support_n,
+                },
+                {
+                  key: 'x',
+                  header: 'Lượt chê',
+                  width: 90,
+                  numeric: true,
+                  render: (r) => number(r.negative_count),
+                  sortValue: (r) => r.negative_count,
+                },
                 {
                   key: 'r',
                   header: 'Tỷ lệ chê',
+                  width: 100,
                   numeric: true,
                   sortValue: (r) => r.negative_rate,
                   render: (r) => (
@@ -115,8 +169,20 @@ export function AlertsPage() {
                     </span>
                   ),
                 },
-                { key: 'b', header: 'Lịch sử', numeric: true, render: (r) => percent(r.baseline), sortValue: (r) => r.baseline },
-                { key: 'why', header: 'Lý do', render: (r) => <span style={{ whiteSpace: 'normal' }}>{r.reason}</span> },
+                {
+                  key: 'b',
+                  header: 'Lịch sử',
+                  width: 90,
+                  numeric: true,
+                  render: (r) => percent(r.baseline),
+                  sortValue: (r) => r.baseline,
+                },
+                {
+                  key: 'why',
+                  header: 'Lý do',
+                  width: 220,
+                  render: (r) => <Truncate lines={2}>{r.reason}</Truncate>,
+                },
               ]}
             />
           )}

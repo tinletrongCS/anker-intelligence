@@ -172,7 +172,7 @@ def _api_all(check: Check, fetch: Fetch, path: str, params: dict | None = None) 
         if body is None:
             return None
         items += body["data"]["items"]
-        cursor = body["data"]["next_cursor"]
+        cursor = body["data"].get("next_cursor")
         if not cursor:
             return items
 
@@ -368,8 +368,8 @@ def run_checks(fetch: Fetch, db: Session, base_url: str, db_host: str, sample: i
 
     # 8. Cảnh báo
     check = report.check("Cảnh báo phàn nàn")
-    body = _api(check, fetch, "/alerts", {"limit": 100})
-    if body is not None:
+    alert_items = _api_all(check, fetch, "/alerts")
+    if alert_items is not None:
         db_alerts = {
             r["alert_id"]: r
             for r in _rows(
@@ -379,15 +379,14 @@ def run_checks(fetch: Fetch, db: Session, base_url: str, db_host: str, sample: i
                 ps=ps,
             )
         }
-        api_alerts = {a["alert_id"]: a for a in body["data"]["items"]}
-        if len(db_alerts) > 100:
-            report.info.append(f"DB có {len(db_alerts)} cảnh báo; API trả tối đa 100 nên chỉ so 100 mục đầu.")
-        else:
-            check.expect(
-                "số cảnh báo theo trạng thái",
-                dict(Counter(a["status"] for a in api_alerts.values())),
-                dict(Counter(a["status"] for a in db_alerts.values())),
-            )
+        api_alerts = {a["alert_id"]: a for a in alert_items}
+        check.expect("số cảnh báo (mọi trang)", len(alert_items), len(db_alerts))
+        check.expect("cảnh báo không lặp giữa các trang", len(api_alerts), len(alert_items))
+        check.expect(
+            "số cảnh báo theo trạng thái",
+            dict(Counter(a["status"] for a in api_alerts.values())),
+            dict(Counter(a["status"] for a in db_alerts.values())),
+        )
         for alert_id in sorted(api_alerts.keys() & db_alerts.keys()):
             api_alert, db_alert = api_alerts[alert_id], db_alerts[alert_id]
             check.expect(f"#{alert_id}.status", api_alert["status"], db_alert["status"])

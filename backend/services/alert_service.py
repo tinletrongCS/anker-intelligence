@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 
-from core.ids import PRODUCT_PREFIX, encode_uid
+from core.ids import PRODUCT_PREFIX, decode_cursor, encode_cursor, encode_uid
+from dependencies.common import PageParams
 from repositories import alert_repository, system_repository
 from schemas.alert_schema import AlertData, AlertItem
 from schemas.base_schema import ApiResponse, Meta
@@ -8,12 +9,17 @@ from services.common import resolve_product, validate_category
 
 
 def list_alerts(
-    db: Session, prediction_set_id: str | None, category_id: str | None, product_uid: str | None, limit: int
+    db: Session, prediction_set_id: str | None, category_id: str | None, product_uid: str | None, page: PageParams
 ) -> ApiResponse[AlertData]:
     if category_id:
         validate_category(db, category_id)
     product_id = resolve_product(db, product_uid).product_id if product_uid else None
-    rows = alert_repository.list_alerts(db, prediction_set_id, category_id, product_id, limit)
+    # Thứ tự sắp xếp gồm nhiều cột (kỳ, mức độ, tỷ lệ chê) nên cursor mang vị trí (offset), vẫn là mã opaque
+    offset = decode_cursor(page.cursor) or 0
+    rows = alert_repository.list_alerts(db, prediction_set_id, category_id, product_id, offset, page.limit + 1)
+    has_more = len(rows) > page.limit
+    rows = rows[: page.limit]
+    next_cursor = encode_cursor(offset + page.limit) if has_more else None
 
     items = [
         AlertItem(
@@ -36,5 +42,6 @@ def list_alerts(
         db, prediction_set_id
     )
     return ApiResponse[AlertData](
-        data=AlertData(items=items), meta=Meta(data_as_of=data_as_of, prediction_set_id=prediction_set_id)
+        data=AlertData(items=items, next_cursor=next_cursor),
+        meta=Meta(data_as_of=data_as_of, prediction_set_id=prediction_set_id),
     )

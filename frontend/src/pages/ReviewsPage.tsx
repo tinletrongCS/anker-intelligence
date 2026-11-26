@@ -1,38 +1,51 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { Link } from 'react-router-dom';
 
-import type { Page, Product, Review } from '../api/types';
-import { useApi } from '../api/useApi';
+import type { Page, Prediction, Product, Review } from '../api/types';
+import { useAllPages, useApi } from '../api/useApi';
 import { useBreadcrumbs } from '../components/AppShell';
-import { EvidenceText, SentimentChips, Stars, StatusBadge } from '../components/Badges';
+import { CategoryTag, EvidenceText, Stars, StatusBadge } from '../components/Badges';
 import { Card } from '../components/Card';
 import { DataTable } from '../components/DataTable';
 import { FilterWidget } from '../components/FilterWidget';
 import { Icon } from '../components/Icon';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
-import { date, number, sentiment, status } from '../lib/format.mjs';
+import { ReviewModal } from '../components/ReviewDetail';
+import { Truncate } from '../components/Truncate';
+import { day, number, sentiment, status } from '../lib/format.mjs';
 import { useLabels } from '../lib/labels';
-import { useSearchState } from '../lib/useSearchState';
+import { useModalParam, useSearchState } from '../lib/useSearchState';
 
-const PAGE_SIZE = 20;
-const DEFAULTS = { category_id: '', product_uid: '', aspect_id: '', sentiment: '', status: '', cursor: '' };
+const PAGE_SIZES = ['20', '50', '100'];
+const DEFAULTS = { category_id: '', product_uid: '', aspect_id: '', sentiment: '', status: '', cursor: '', limit: '20' };
 const STATUSES = ['ok', 'pending', 'invalid_output', 'model_error', 'not_applicable'];
 const SENTIMENTS = ['negative', 'positive', 'neutral', 'mixed'];
+
+/** Bấm thường vào link trong dòng thì mở modal; Ctrl/Cmd/Shift/chuột giữa vẫn mở trang riêng ở tab mới. */
+const openInModal = (event: MouseEvent) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) {
+    event.stopPropagation();
+    return;
+  }
+  event.preventDefault();
+};
 
 export function ReviewsPage() {
   usePageTitle('Đánh giá khách hàng');
   useBreadcrumbs([{ label: 'Bộ sưu tập' }, { label: 'Đánh giá khách hàng' }]);
   const labels = useLabels();
-  const navigate = useNavigate();
   const [filters, setFilters] = useSearchState(DEFAULTS);
+  const [openUid, openReview, closeReview] = useModalParam('review');
   // Các cursor đã đi qua, để có nút "trang trước" với API phân trang bằng cursor
   const [history, setHistory] = useState<string[]>([]);
+  const pageSize = Number(filters.limit) || 20;
 
-  const filterKey = `${filters.category_id}|${filters.product_uid}|${filters.aspect_id}|${filters.sentiment}|${filters.status}`;
+  const filterKey = `${filters.category_id}|${filters.product_uid}|${filters.aspect_id}|${filters.sentiment}|${filters.status}|${filters.limit}`;
   useEffect(() => setHistory([]), [filterKey]);
 
-  const reviews = useApi<Page<Review>>('/reviews', { ...filters, limit: PAGE_SIZE });
-  const products = useApi<Page<Product>>('/products', { category_id: filters.category_id, limit: 100 });
+  const reviews = useApi<Page<Review>>('/reviews', { ...filters, limit: pageSize });
+  // Đủ mọi sản phẩm (API trả tối đa 100 mỗi trang) để hiện tên và cho bộ lọc Sản phẩm
+  const products = useAllPages<Product>('/products', { category_id: filters.category_id });
   const productNames = useMemo(
     () => new Map((products.data?.items ?? []).map((p) => [p.product_uid, p.product_name])),
     [products.data],
@@ -40,7 +53,7 @@ export function ReviewsPage() {
 
   const setFilter = (patch: Partial<typeof DEFAULTS>) => setFilters({ ...patch, cursor: '' });
   const pageIndex = history.length;
-  const count = reviews.data?.items.length ?? 0;
+  const items = reviews.data?.items ?? [];
 
   const goNext = () => {
     if (!reviews.data?.next_cursor) return;
@@ -53,14 +66,16 @@ export function ReviewsPage() {
     setFilters({ cursor: previous });
   };
 
-  const activeFilters = Object.entries(filters).some(([key, value]) => key !== 'cursor' && value);
+  const activeFilters = Object.entries(filters).some(
+    ([key, value]) => !['cursor', 'limit'].includes(key) && value,
+  );
 
   return (
     <div className="page">
       <PageHeader
         icon="comment"
         title="Đánh giá khách hàng"
-        description="Đánh giá kèm nhãn khía cạnh, cảm xúc và đoạn bằng chứng của AI. Đánh giá chưa phân tích không có nhãn."
+        description="Đánh giá kèm nhãn khía cạnh, cảm xúc và đoạn bằng chứng của AI. Bấm vào một dòng để xem chi tiết."
       />
       <DemoBanner meta={reviews.meta} />
       <div className="filter-bar">
@@ -95,7 +110,11 @@ export function ReviewsPage() {
           onChange={(value) => setFilter({ status: value })}
         />
         {activeFilters && (
-          <button type="button" className="btn" onClick={() => setFilters({ ...DEFAULTS })}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setFilters({ ...DEFAULTS, limit: filters.limit })}
+          >
             Xóa bộ lọc
           </button>
         )}
@@ -111,12 +130,26 @@ export function ReviewsPage() {
           <DataTable
             rows={d.items}
             rowKey={(r) => r.review_uid}
-            onRowClick={(r) => navigate(`/reviews/${r.review_uid}`)}
-            footer={
+            onRowClick={(r) => openReview(r.review_uid)}
+            activeRowKey={openUid}
+            paginate={false}
+            layout="fixed"
+            rowHeight={64}
+            minWidth={1020}
+            maxHeight="max(420px, calc(100dvh - 330px))"
+            footer={`Hàng ${number(pageIndex * pageSize + 1)}–${number(pageIndex * pageSize + d.items.length)}`}
+            pager={
               <>
-                <span>
-                  Hàng {number(pageIndex * PAGE_SIZE + 1)}–{number(pageIndex * PAGE_SIZE + count)}
-                </span>
+                <label className="page-size">
+                  Số dòng mỗi trang
+                  <select value={filters.limit} onChange={(event) => setFilter({ limit: event.target.value })}>
+                    {PAGE_SIZES.map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <span className="pager">
                   <button
                     type="button"
@@ -127,6 +160,7 @@ export function ReviewsPage() {
                   >
                     <Icon name="chevronLeft" />
                   </button>
+                  <span className="page-indicator">Trang {number(pageIndex + 1)}</span>
                   <button
                     type="button"
                     className="icon-btn"
@@ -143,60 +177,101 @@ export function ReviewsPage() {
               {
                 key: 'id',
                 header: 'Mã',
+                width: 104,
+                sortValue: (r) => Number(r.review_uid.replace(/\D/g, '')),
                 render: (r) => (
-                  <Link className="cell-link" to={`/reviews/${r.review_uid}`} onClick={(e) => e.stopPropagation()}>
+                  <Link className="cell-link code" to={`/reviews/${r.review_uid}`} onClick={openInModal}>
                     {r.review_uid}
                   </Link>
                 ),
               },
               {
                 key: 'date',
-                nowrap: true,
                 header: 'Ngày đăng',
+                width: 100,
+                nowrap: true,
                 sortValue: (r) => r.review_created_at,
-                render: (r) => (r.review_created_at ? date(r.review_created_at) : '—'),
+                render: (r) => day(r.review_created_at),
               },
               {
                 key: 'product',
                 header: 'Sản phẩm',
+                width: 210,
+                sortValue: (r) => productNames.get(r.product_uid) ?? r.product_uid,
                 render: (r) => (
-                  <>
-                    <Link to={`/products/${r.product_uid}`} onClick={(e) => e.stopPropagation()}>
-                      {productNames.get(r.product_uid) ?? r.product_uid}
-                    </Link>
-                    <span className="cell-sub">{labels.category(r.category_id)}</span>
-                  </>
+                  <Link
+                    to={`/products/${encodeURIComponent(r.product_uid)}`}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <Truncate>{productNames.get(r.product_uid) ?? r.product_uid}</Truncate>
+                  </Link>
                 ),
               },
-              { key: 'rating', header: 'Sao', sortValue: (r) => r.rating, render: (r) => <Stars value={r.rating} /> },
+              {
+                key: 'category',
+                header: 'Nhóm',
+                width: 140,
+                sortValue: (r) => labels.category(r.category_id),
+                render: (r) => <CategoryTag id={r.category_id} />,
+              },
+              {
+                key: 'rating',
+                header: 'Sao',
+                width: 88,
+                sortValue: (r) => r.rating,
+                render: (r) => <Stars value={r.rating} />,
+              },
               {
                 key: 'text',
                 header: 'Nội dung',
-                render: (r) => (
-                  <div className="review-text">
-                    <EvidenceText text={r.text} predictions={r.predictions} />
-                  </div>
-                ),
-              },
-              {
-                key: 'labels',
-                header: 'Nhãn AI',
                 render: (r) =>
-                  r.absa_status === 'ok' ? (
-                    r.predictions.length ? (
-                      <SentimentChips predictions={r.predictions} />
-                    ) : (
-                      <span className="muted">Không nhắc khía cạnh nào</span>
-                    )
+                  r.text ? (
+                    <Truncate lines={2} tip={r.text}>
+                      <EvidenceText text={r.text} predictions={r.predictions} />
+                    </Truncate>
                   ) : (
-                    <span className="muted">Chưa có nhãn AI</span>
+                    <span className="muted">Không có nội dung</span>
                   ),
               },
-              { key: 'status', header: 'Trạng thái AI', render: (r) => <StatusBadge value={r.absa_status} /> },
+              {
+                key: 'ai',
+                header: 'Kết quả AI',
+                width: 168,
+                render: (r) => <AiResult status={r.absa_status} predictions={r.predictions} />,
+              },
             ]}
           />
         )}
       </Card>
+
+      {openUid && (
+        <ReviewModal
+          reviewUid={openUid}
+          siblings={items.map((r) => r.review_uid)}
+          onNavigate={openReview}
+          onClose={closeReview}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * Một cột cho kết quả AI: đã phân tích thì hiện nhãn khía cạnh, chưa thì hiện trạng thái.
+ * Hai thông tin này loại trừ nhau nên gộp được, không cần hai cột.
+ */
+export function AiResult({ status: value, predictions }: { status: string; predictions: Prediction[] }) {
+  const labels = useLabels();
+  if (value !== 'ok') return <StatusBadge value={value} />;
+  if (predictions.length === 0) return <span className="muted">Không nhắc khía cạnh nào</span>;
+  const tip = predictions.map((p) => `${labels.aspect(p.aspect_id)}: ${sentiment(p.sentiment)}`).join('\n');
+  return (
+    <Truncate tip={tip} className="chips-inline">
+      {predictions.map((p) => (
+        <span key={p.aspect_id} className={`badge ${p.sentiment}`}>
+          {labels.aspect(p.aspect_id)} · {sentiment(p.sentiment)}
+        </span>
+      ))}
+    </Truncate>
   );
 }

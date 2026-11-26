@@ -4,7 +4,7 @@ import { Icon } from './Icon';
 const ERROR_TEXT: Record<string, { title: string; body: string; retry: boolean }> = {
   GOLD_NOT_READY: {
     title: 'Chưa có số liệu tổng hợp',
-    body: 'Cần chạy job Gold (R2) hoặc nạp dữ liệu minh họa.',
+    body: 'R2 cần chạy bước sync Gold (README mục 9). Số liệu hiện ra sau lần chạy đầu tiên.',
     retry: false,
   },
   REVIEW_NOT_FOUND: { title: 'Không tìm thấy đánh giá này', body: 'Mã đánh giá không tồn tại.', retry: false },

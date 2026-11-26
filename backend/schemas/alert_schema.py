@@ -20,3 +20,4 @@ class AlertItem(BaseModel):
 
 class AlertData(BaseModel):
     items: list[AlertItem]
+    next_cursor: str | None = Field(default=None, description="Gửi lại nguyên văn để lấy trang sau; null là hết")

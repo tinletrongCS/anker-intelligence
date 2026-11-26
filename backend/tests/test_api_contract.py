@@ -142,6 +142,21 @@ def test_alerts_do_not_flag_small_samples(client):
     assert all(item["support_n"] < 4 for item in items if item["status"] == "insufficient_sample")
 
 
+def test_alerts_paginate_with_cursor(client):
+    """Đi từng trang 1 cảnh báo phải ra đúng tập cảnh báo của một lần lấy, cùng thứ tự, không lặp hay sót."""
+    whole = client.get(f"{API}/alerts", params={"limit": 100}).json()["data"]
+    assert whole["next_cursor"] is None
+    assert len(whole["items"]) >= 2
+
+    first = client.get(f"{API}/alerts", params={"limit": 1}).json()["data"]
+    assert len(first["items"]) == 1 and first["next_cursor"]
+    paged = fetch_all(client, f"{API}/alerts", limit=1)
+    assert [a["alert_id"] for a in paged] == [a["alert_id"] for a in whole["items"]]
+
+    bad = client.get(f"{API}/alerts", params={"cursor": "khong-hop-le"})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "INVALID_CURSOR"
+
+
 def test_freshness_pending_count(client):
     data = client.get(f"{API}/system/freshness").json()["data"]
     assert data["pending_count"] == 4
