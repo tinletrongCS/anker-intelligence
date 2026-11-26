@@ -40,8 +40,53 @@ def get_active_prediction_set(conn: psycopg.Connection, explicit_id: str | None)
     )
 
 
-def sync_silver_to_public_operational(conn: psycopg.Connection, replace_business_tables: bool) -> tuple[int, int]:
-    """Upsert de_lakehouse.silver_reviews_clean into public.dim_product, public.review, public.review_revision."""
+SILVER_TABLE = "de_lakehouse.silver_reviews_clean"
+STAGE_TABLE = "pg_temp.silver_reviews_stage"
+# Silver columns the sync below reads; only these are copied when Silver lives in another database.
+STAGE_COLUMNS = (
+    "review_key", "event_id", "product_key", "parent_asin", "category_id", "product_title",
+    "rating", "review_text_clean", "full_text_for_nlp", "review_created_at", "fetched_at",
+)
+
+
+def stage_silver_from(silver_dsn: str, conn: psycopg.Connection) -> int:
+    """Stream Silver from the DE database (local Docker) into a temp table on the target (Supabase).
+
+    Bronze/Silver (~300 MB for the full dataset) stay out of the serving database, whose free plan caps at 500 MB.
+    The temp table lives only for this connection and is dropped after the sync commits.
+    """
+    cols = ", ".join(STAGE_COLUMNS)
+    with conn.cursor() as cur:
+        cur.execute(f"DROP TABLE IF EXISTS {STAGE_TABLE}")
+        cur.execute(
+            """
+            CREATE TEMP TABLE silver_reviews_stage (
+                review_key TEXT NOT NULL, event_id TEXT, product_key TEXT NOT NULL, parent_asin TEXT NOT NULL,
+                category_id TEXT NOT NULL, product_title TEXT, rating INTEGER, review_text_clean TEXT,
+                full_text_for_nlp TEXT, review_created_at TIMESTAMPTZ, fetched_at TIMESTAMPTZ
+            )
+            """
+        )
+        with (
+            psycopg.connect(silver_dsn) as src,
+            src.cursor() as src_cur,
+            src_cur.copy(f"COPY (SELECT {cols} FROM {SILVER_TABLE}) TO STDOUT") as out,
+            cur.copy(f"COPY {STAGE_TABLE} ({cols}) FROM STDIN") as inp,
+        ):
+            for chunk in out:
+                inp.write(chunk)
+        cur.execute(f"ANALYZE {STAGE_TABLE}")
+        cur.execute(f"SELECT COUNT(*) FROM {STAGE_TABLE}")
+        return cur.fetchone()[0]
+
+
+def sync_silver_to_public_operational(
+    conn: psycopg.Connection, replace_business_tables: bool, silver_table: str = SILVER_TABLE
+) -> tuple[int, int]:
+    """Upsert Silver (silver_table) into public.dim_product, public.review, public.review_revision.
+
+    Rows whose values did not change are left untouched, so re-running does not rewrite (and bloat) the tables.
+    """
     with conn.cursor() as cur:
         if replace_business_tables:
             cur.execute(
@@ -61,7 +106,7 @@ def sync_silver_to_public_operational(conn: psycopg.Connection, replace_business
 
         # 1. Upsert dim_product (choose dominant category_id per parent_asin to keep product-category 1:1)
         cur.execute(
-            """
+            f"""
             WITH prod_ranked AS (
                 SELECT
                     parent_asin,
@@ -70,7 +115,7 @@ def sync_silver_to_public_operational(conn: psycopg.Connection, replace_business
                     COALESCE(NULLIF(TRIM(MAX(product_title)), ''), 'Anker Product ' || parent_asin) AS product_name,
                     COUNT(*) AS cnt,
                     ROW_NUMBER() OVER (PARTITION BY parent_asin ORDER BY COUNT(*) DESC, category_id ASC) AS rn
-                FROM de_lakehouse.silver_reviews_clean
+                FROM {silver_table}
                 GROUP BY parent_asin, product_key, category_id
             )
             INSERT INTO public.dim_product (product_key, category_id, product_name, sku)
@@ -80,32 +125,40 @@ def sync_silver_to_public_operational(conn: psycopg.Connection, replace_business
             ON CONFLICT (product_key) DO UPDATE SET
                 category_id = EXCLUDED.category_id,
                 product_name = EXCLUDED.product_name,
-                sku = EXCLUDED.sku;
+                sku = EXCLUDED.sku
+            WHERE (public.dim_product.category_id, public.dim_product.product_name, public.dim_product.sku)
+                IS DISTINCT FROM (EXCLUDED.category_id, EXCLUDED.product_name, EXCLUDED.sku);
             """
         )
 
         # 2. Upsert review (join dim_product to resolve internal product_id & keep category_id aligned)
         cur.execute(
-            """
+            f"""
             INSERT INTO public.review (review_key, product_id, category_id, review_created_at)
             SELECT
                 s.review_key,
                 dp.product_id,
                 dp.category_id,
                 s.review_created_at
-            FROM de_lakehouse.silver_reviews_clean s
+            FROM {silver_table} s
             JOIN public.dim_product dp ON dp.product_key = s.product_key
             ON CONFLICT (review_key) DO UPDATE SET
                 product_id = EXCLUDED.product_id,
                 category_id = EXCLUDED.category_id,
                 review_created_at = COALESCE(EXCLUDED.review_created_at, public.review.review_created_at),
-                updated_at = now();
+                updated_at = now()
+            WHERE (public.review.product_id, public.review.category_id, public.review.review_created_at)
+                IS DISTINCT FROM (
+                    EXCLUDED.product_id,
+                    EXCLUDED.category_id,
+                    COALESCE(EXCLUDED.review_created_at, public.review.review_created_at)
+                );
             """
         )
 
         # 3. Upsert review_revision (has_text is GENERATED ALWAYS - never insert it)
         cur.execute(
-            """
+            f"""
             INSERT INTO public.review_revision (
                 review_id, content_hash, "text", rating, fetched_at, ingest_mode, first_event_id
             )
@@ -117,7 +170,7 @@ def sync_silver_to_public_operational(conn: psycopg.Connection, replace_business
                 COALESCE(s.fetched_at, s.review_created_at, now()),
                 'backfill',
                 s.event_id
-            FROM de_lakehouse.silver_reviews_clean s
+            FROM {silver_table} s
             JOIN public.review r ON r.review_key = s.review_key
             ON CONFLICT (review_id, content_hash) DO NOTHING;
             """
@@ -522,11 +575,18 @@ def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync de_lakehouse Silver -> public tables & publish Gold.")
     parser.add_argument("--pg-dsn", default=os.getenv("POSTGRES_DSN", config.POSTGRES_DSN))
+    parser.add_argument(
+        "--silver-dsn",
+        default=os.getenv("SILVER_DSN"),
+        help="Database holding de_lakehouse Silver when it differs from --pg-dsn "
+        "(e.g. local Docker while --pg-dsn is Supabase). Default: same database as --pg-dsn.",
+    )
     parser.add_argument("--prediction-set-id", default=None)
     parser.add_argument(
         "--replace-seed",
         action="store_true",
-        help="Truncate public business tables before loading real Anker Silver data (removes dev seed).",
+        help="DANGER: TRUNCATE all public business tables, including Role 3 ABSA results, before loading. "
+        "Local dev databases only; never on the shared Supabase database.",
     )
     parser.add_argument(
         "--gold-only",
@@ -538,7 +598,16 @@ def main() -> None:
     with psycopg.connect(args.pg_dsn) as conn:
         ps_id = get_active_prediction_set(conn, args.prediction_set_id)
         if not args.gold_only:
-            n_prod, n_rev = sync_silver_to_public_operational(conn, args.replace_seed)
+            silver_table = SILVER_TABLE
+            if args.silver_dsn and args.silver_dsn != args.pg_dsn:
+                n_stage = stage_silver_from(args.silver_dsn, conn)
+                silver_table = STAGE_TABLE
+                print(f"[STAGE] copied {n_stage} Silver rows from --silver-dsn into a temp table")
+            n_prod, n_rev = sync_silver_to_public_operational(conn, args.replace_seed, silver_table)
+            if silver_table == STAGE_TABLE:
+                with conn.cursor() as cur:
+                    cur.execute(f"DROP TABLE IF EXISTS {STAGE_TABLE}")
+                conn.commit()
             print(f"[SYNC] public.dim_product={n_prod}, public.review={n_rev}")
 
         stats = build_and_publish_gold(conn, ps_id)

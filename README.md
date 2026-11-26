@@ -106,8 +106,8 @@ Nguyên tắc xuyên suốt:
 | REST API (FastAPI) | R4 | `backend/` | Đã có: 12 endpoint, chạy trên dữ liệu minh họa |
 | CI/CD (GitHub Actions → Render) | R4 | `.github/` | Đã có |
 | Kafka, collector, router, pg-sink | R1 | `ingestion/` *(đề xuất)* | Chưa có |
-| Spark Bronze/Silver/Gold, Polars oracle, benchmark | R2 | `spark/` *(đề xuất)* | Chưa có |
-| Taxonomy, prompt, AI worker, đánh giá mô hình | R3 | `ai/` *(đề xuất)* | Chưa có |
+| Bronze/Silver/Gold, Polars oracle, benchmark | R2 | `data_engineer/` | Đã có E01–E06 và bước sync Silver → `public`/Gold. Đã diễn tập trên dữ liệu thật, đối soát khớp |
+| Taxonomy, prompt, AI worker, đánh giá mô hình | R3 | `ai_model/` (nhánh `ai_model`) | Đang làm, chưa merge |
 | Dashboard (React + ECharts, phong cách Metabase) | R4 | `frontend/` | Đã có: 8 trang, chạy trên dữ liệu minh họa |
 
 Tiến độ chi tiết theo mã việc (D01–D06, E01–E06, M01–M06, W01–W06) được cập nhật ở sheet `01_Tien_do` của file
@@ -227,6 +227,8 @@ uvicorn main:app --reload
 | `python -m scripts.seed` | Nạp lại dữ liệu minh họa. Từ chối nếu DB đã có dữ liệu của R1–R3 |
 | `python -m scripts.seed --clear` | Chỉ xóa dữ liệu minh họa, giữ nguyên dữ liệu thật |
 | `python -m scripts.seed --force` | Xóa toàn bộ dữ liệu nghiệp vụ rồi nạp lại. Bị chặn với DB không phải local |
+| `python -m scripts.prediction_set list` | Xem các phiên bản AI, set nào đang active, số kết quả AI và số dòng Gold của từng set |
+| `python -m scripts.prediction_set register ... --activate` | Đăng ký và bật phiên bản AI mới ([mục 9, R3](#r3--khai-báo-phiên-bản-ai-và-taxonomy)) |
 | `uvicorn main:app --reload` | Chạy API |
 | `pytest` | Chạy test |
 | `ruff check . && ruff format --check .` | Kiểm tra lint và định dạng |
@@ -415,7 +417,8 @@ mã hóa.
   `jdbc:postgresql://aws-<n>-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require`,
   với user `postgres.<project-ref>`. Khi ghi, để ít partition (1–4) vì gói Free giới hạn số kết nối đồng thời.
 
-**Trạng thái:** DB chung đã được khởi tạo bằng migration `001`–`003` (PostgreSQL 17) và hiện chưa có dữ liệu.
+**Trạng thái:** DB chung đã được khởi tạo bằng migration `001`–`004` (PostgreSQL 17). Dữ liệu minh họa đã được
+xóa, đang chờ R2 nạp dữ liệu thật ([mục 9](#r2--nạp-dữ-liệu-thật-và-gold-lên-supabase)).
 Migration mới được áp dụng khi chạy `python -m scripts.init_db` với `backend/.env` trỏ tới Supabase. Container trên
 Render cũng tự chạy lệnh này mỗi lần khởi động.
 
@@ -511,27 +514,63 @@ WHERE absa_prediction.status <> 'ok';
 Cột `has_text` do database tự tính, không cần ghi. Các câu trên đã được kiểm tra trên PostgreSQL 16
 (`backend/tests/test_postgres_constraints.py`).
 
-### R2 — ghi bảng Gold
+### R2 — nạp dữ liệu thật và Gold lên Supabase
+
+Bronze/Silver nằm ở Postgres **local** của DE, Supabase chỉ nhận các bảng `public` mà dashboard đọc. Với bộ dữ liệu
+đầy đủ (157 nghìn review Anker), Bronze/Silver chiếm khoảng 300 MB, còn `public` khoảng 175 MB. Gói Free của Supabase
+giới hạn 500 MB và chuyển database sang chỉ đọc khi vượt mức này.
+
+```bash
+# 0. Một lần: Postgres và Kafka local (trong project/)
+docker compose up -d db
+docker compose -f docker-compose.kafka.yml up -d kafka
+
+# 1. CSV -> Bronze/Silver (Postgres local) + Kafka. Khoảng 2 phút
+export SILVER_DSN="postgresql://anker:anker@localhost:5436/anker_si"
+python data_engineer/src/bronze_silver_kafka_pg.py --pg-dsn "$SILVER_DSN" \
+    --dim-csv ../data/dim_products.csv --reviews-csv ../data/prod_cleaned_reviews.csv
+
+# 2. Silver (local) -> public + Gold (Supabase). Khoảng 3 phút, phần lớn là đẩy 125 MB lên Supabase
+export POSTGRES_DSN="postgresql://postgres.<project-ref>:<mật khẩu>@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require"
+python data_engineer/src/sync_silver_to_public_gold.py
+
+# Sau khi R3 ghi thêm kết quả AI: chỉ dựng lại Gold, khoảng 1 phút
+python data_engineer/src/sync_silver_to_public_gold.py --gold-only
+```
+
+Trên PowerShell, thay `export X="..."` bằng `$env:X = "..."`. Khi có `SILVER_DSN`, bước 2 chép Silver vào một bảng
+tạm trên Supabase, bảng này tự mất sau khi chạy xong. Bước 2 cần một `prediction_set` đang active (xem R3).
+
+- **Không** dùng `--replace-seed` trên Supabase: lệnh này `TRUNCATE` cả kết quả AI của R3.
+- **Không** chạy `run_all.py --publish-pg` vào Supabase: E04 tạo bảng `mart_aspect_window`, `pipeline_run` trùng tên
+  nhưng khác cấu trúc với bảng của API.
+- Chạy lại bao nhiêu lần cũng được. Upsert chỉ ghi những dòng thay đổi, còn Gold của `prediction_set` được xóa và ghi
+  lại trong một transaction.
+- Nạp xong thì chạy đối soát ([mục 6](#đối-soát-ui--api--gold-t07)).
+
+Quy ước Gold mà script đang tuân theo:
 
 - Ghi đủ các tổ hợp `window_type` × `scope` ở [mục 8](#quy-ước) cho `prediction_set` đang active.
 - Tỷ lệ có mẫu số bằng 0 thì ghi `NULL`, không ghi `0`.
 - `mention_count` và `negative_count` chỉ tính trên review có kết quả `ok`. Review `pending` hoặc lỗi vẫn được tính
   vào `text_review_count`.
 - Ghi `data_as_of` và `run_id`, đồng thời thêm một dòng vào `pipeline_run` cho mỗi lần chạy.
-- Để chạy lại không đếm trùng: Spark ghi vào bảng tạm (`df.write.jdbc(..., mode="overwrite")`), sau đó trong
-  một transaction `DELETE` các dòng cũ của `prediction_set` rồi `INSERT ... SELECT` từ bảng tạm.
-- Kết nối tới DB dùng chung: xem chuỗi JDBC ở [mục 8](#môi-trường-database).
 
 ### R3 — khai báo phiên bản AI và taxonomy
 
-```sql
--- Chuyển sang phiên bản mới; kết quả của phiên bản cũ được giữ nguyên
-BEGIN;
-UPDATE prediction_set SET is_active = false WHERE is_active;
-INSERT INTO prediction_set (prediction_set_id, model_name, prompt_version, taxonomy_version, is_active)
-VALUES ('qwen2b_prompt_v1_taxonomy_v2', '<tên model>', 'prompt_v1', 'taxonomy_v2', true);
-COMMIT;
+Trong `backend/`, với `.env` trỏ tới Supabase:
+
+```bash
+# Đăng ký và bật phiên bản mới. Kết quả của phiên bản cũ được giữ nguyên
+python -m scripts.prediction_set register --id qwen35_2b_prompt_v1_taxonomy_v2 \
+    --model "Qwen/Qwen3.5-2B@<sha40>" --prompt prompt_v1 --activate
+
+# Chuyển lại một phiên bản đã đăng ký
+python -m scripts.prediction_set activate --id <prediction_set_id>
 ```
+
+Script từ chối taxonomy khác `docs/taxonomy_v2.json`, vì API bỏ qua những set đó. Nó cũng từ chối đăng ký lại một id
+đã có với model, prompt hoặc taxonomy khác. Sau khi đổi set active, R2 chạy `--gold-only` để dựng Gold cho set mới.
 
 Taxonomy được nạp vào `dim_aspect` (danh sách khía cạnh) và `aspect_applicability` (khía cạnh nào áp dụng cho
 ngành hàng nào, giá trị `true`/`false`). Tại mỗi thời điểm chỉ có **một** `prediction_set` active, điều này do
