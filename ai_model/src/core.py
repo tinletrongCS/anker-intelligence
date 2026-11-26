@@ -1,0 +1,96 @@
+"""ABSA Core: analyze(ReviewInput) -> AbsaResult.
+
+Độc lập với transport: không đọc Kafka, không truy cập PostgreSQL, không import vllm.
+Worker (D1, chưa làm) chịu trách nhiệm nhận/gửi message và quyết định commit offset.
+
+Ngữ nghĩa lỗi đối với worker:
+- Trả AbsaResult (ok / invalid_output / model_error): publish lên absa.results.v1 rồi commit.
+- Ném LLMTransientError (server sập, timeout, 429/5xx đã retry hết): KHÔNG publish, KHÔNG commit, thử lại sau.
+  Lỗi serving không bao giờ bị ghi thành kết quả ABSA hàng loạt.
+- Ném PredictionSetMismatchError (contract sai): đưa message vào DLQ, không phân tích.
+"""
+# src/core.py
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from .contracts import ERROR_MESSAGE_MAX_CHARS, AbsaResult, PredictionStatus, ReviewInput
+from .llm_client import ChatBackend, LLMRequestError, LLMResponseError, LLMTransientError
+from .preprocess import prepare_text
+from .prompt import build_messages, build_response_format
+from .taxonomy import Taxonomy
+from .validator import validate_model_output
+
+__all__ = ["AbsaCore", "CoreConfig", "LLMTransientError", "PredictionSetMismatchError"]
+
+
+class PredictionSetMismatchError(ValueError):
+    """Request mang prediction_set_id khác version worker đang chạy."""
+
+
+@dataclass(frozen=True)
+class CoreConfig:
+    """Giá trị lấy từ conf/runtime.toml (xem src/settings.py), không hardcode ở đây."""
+
+    prediction_set_id: str  # version duy nhất worker dùng (model + prompt + taxonomy)
+    max_chars: int
+    max_tokens: int
+    # finish_reason=length: thử lại ĐÚNG MỘT lần với giới hạn này. Lỗi khác không retry vì output greedy là tất định.
+    length_retry_max_tokens: int
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class AbsaCore:
+    def __init__(
+        self, taxonomy: Taxonomy, backend: ChatBackend, config: CoreConfig, clock: Callable[[], datetime] = _utc_now
+    ):
+        self.taxonomy = taxonomy
+        self.backend = backend
+        self.config = config
+        self._clock = clock
+
+    def resolve_prediction_set_id(self, review: ReviewInput) -> str:
+        """Một nguồn version duy nhất: cấu hình của worker. Request có version khác thì từ chối, không chọn ngầm."""
+        requested = review.prediction_set_id
+        if requested is not None and requested != self.config.prediction_set_id:
+            raise PredictionSetMismatchError(
+                f"request yêu cầu prediction_set_id={requested!r}, worker đang chạy {self.config.prediction_set_id!r}"
+            )
+        return self.config.prediction_set_id
+
+    def analyze(self, review: ReviewInput) -> AbsaResult:
+        prediction_set_id = self.resolve_prediction_set_id(review)
+        prepared = prepare_text(review.text, self.config.max_chars)
+        messages = build_messages(prepared, review.category_id, self.taxonomy)
+        response_format = build_response_format(review.category_id, self.taxonomy)
+
+        def result(status: PredictionStatus, predictions=(), error: str | None = None) -> AbsaResult:
+            return AbsaResult(
+                review_key=review.review_key,
+                content_hash=review.content_hash,
+                prediction_set_id=prediction_set_id,
+                status=status,
+                error_message=error[:ERROR_MESSAGE_MAX_CHARS] if error else None,
+                predicted_at=self._clock(),
+                predictions=list(predictions),
+            )
+
+        try:
+            completion = self.backend.complete(messages, response_format, self.config.max_tokens)
+            if completion.finish_reason == "length" and self.config.length_retry_max_tokens > self.config.max_tokens:
+                completion = self.backend.complete(messages, response_format, self.config.length_retry_max_tokens)
+        except LLMTransientError:
+            raise
+        except (LLMRequestError, LLMResponseError) as exc:
+            return result(PredictionStatus.model_error, error=f"{exc.__class__.__name__}: {exc}")
+
+        if completion.finish_reason == "length":
+            return result(PredictionStatus.invalid_output, error="truncated_output: finish_reason=length")
+
+        outcome = validate_model_output(
+            completion.content, raw_text=review.text, category=review.category_id, taxonomy=self.taxonomy
+        )
+        return result(outcome.status, outcome.predictions, outcome.error_message)

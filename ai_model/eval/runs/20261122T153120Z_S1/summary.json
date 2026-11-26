@@ -1,0 +1,41 @@
+{
+  "run_id": "S1",
+  "run_dir": "eval/runs/20261122T153120Z_S1",
+  "startup_s": 115.07396893500118,
+  "requests": 5,
+  "completed": 5,
+  "failed": 0,
+  "failed_by_type": {},
+  "timeouts": 0,
+  "status_counts": {
+    "ok": 5
+  },
+  "error_codes": {},
+  "latency_s": {
+    "p50": 1.021399712000857,
+    "p95": 4.719222095809527,
+    "max": 5.549320846010232,
+    "cold_first": 5.549320846010232,
+    "warm_p50": 0.6481232599981013,
+    "warm_p95": 1.3422129875558313
+  },
+  "throughput": {
+    "reviews_per_min": 35.29460381151106,
+    "output_tokens_per_s": 12.832245069626229,
+    "mean_prompt_tokens": 580.8,
+    "request_phase_wall_s": 8.499882917007199
+  },
+  "json_validity_first_attempt": 1.0,
+  "status_ok_rate": 1.0,
+  "length_retries": 0,
+  "predictions": 3,
+  "evidence_grounding_rate": 1.0,
+  "status": "COMPLETED",
+  "server_exit_code": 0,
+  "vram_mib": {
+    "baseline_before_run": 539,
+    "peak_total": 5306,
+    "samples": 235
+  },
+  "finished_at": "2026-11-22T15:33:25+00:00"
+}
