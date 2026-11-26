@@ -6,13 +6,21 @@ from src.prompt import SYSTEM_PROMPT, build_messages, build_output_schema, build
 
 
 def test_messages_contain_category_aspects_with_definitions(taxonomy):
-    messages = build_messages(prepare_text("Pin trâu, đeo êm tai"), "earphones", taxonomy)
+    messages = build_messages(prepare_text("Ốp vừa máy, cầm không trơn"), "phone_case", taxonomy)
     assert [m["role"] for m in messages] == ["system", "user"]
     user = messages[1]["content"]
-    for aspect in taxonomy.applicable("earphones"):
+    assert user.startswith("Product category: phone_case (Ốp điện thoại)")
+    for aspect in taxonomy.applicable("phone_case"):
         assert aspect.aspect_id in user and aspect.definition in user
-    assert "thermal_behavior" not in user  # không áp dụng cho tai nghe
-    assert "<review>\nPin trâu, đeo êm tai\n</review>" in user
+    assert "thermal_behavior" not in user  # không áp dụng cho ốp lưng
+    assert "<review>\nỐp vừa máy, cầm không trơn\n</review>" in user
+
+
+def test_every_category_has_display_name():
+    from src.contracts import CategoryId
+    from src.prompt import CATEGORY_DISPLAY
+
+    assert set(CATEGORY_DISPLAY) == set(CategoryId)
 
 
 def test_rules_cover_required_behaviour():
@@ -38,7 +46,7 @@ def test_schema_restricts_aspects_per_category(taxonomy):
 
 
 def test_response_format_uses_json_schema(taxonomy):
-    fmt = build_response_format("charger", taxonomy)
+    fmt = build_response_format("wired_charger", taxonomy)
     assert fmt["type"] == "json_schema"
     assert fmt["json_schema"]["strict"] is True
-    assert fmt["json_schema"]["schema"] == build_output_schema("charger", taxonomy)
+    assert fmt["json_schema"]["schema"] == build_output_schema("wired_charger", taxonomy)

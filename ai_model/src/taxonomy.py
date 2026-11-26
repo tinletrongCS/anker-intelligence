@@ -1,11 +1,10 @@
-"""Taxonomy aspect theo category: nạp từ conf/taxonomy_v1.json và kiểm tra tính nhất quán.
+"""Taxonomy aspect theo category: nạp từ conf/taxonomy_v2.json và kiểm tra tính nhất quán.
 
-ID aspect phải trùng dim_aspect.aspect_id và aspect_applicability trong DB (001_init.sql:31-44).
+ID aspect phải trùng dim_aspect.aspect_id và aspect_applicability trong DB (004_taxonomy_v2.sql).
+File giống hệt docs/taxonomy_v2.json mà backend đọc (backend/core/taxonomy.py).
 Module này chỉ đọc file, không ghi DB.
 """
-
-from __future__ import annotations
-
+# src/taxonomy.py
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 from .contracts import AspectId, CategoryId
 
-DEFAULT_TAXONOMY_PATH = Path(__file__).resolve().parents[1] / "conf" / "taxonomy_v1.json"
+DEFAULT_TAXONOMY_PATH = Path(__file__).resolve().parents[1] / "conf" / "taxonomy_v2.json"
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -25,7 +24,7 @@ class _AspectEntry(BaseModel):
 
     aspect_id: AspectId
     display_name: NonBlank
-    description: NonBlank
+    description: NonBlank | None = None  # taxonomy_v2 không có; dim_aspect.description = definition (migration 004)
     definition: NonBlank
 
 
@@ -33,8 +32,8 @@ class _TaxonomyFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     taxonomy_version: NonBlank
-    status: NonBlank
-    source: NonBlank
+    status: NonBlank | None = None
+    source: NonBlank | None = None
     aspects: list[_AspectEntry]
     categories: dict[CategoryId, list[AspectId]]
 
@@ -102,7 +101,10 @@ class Taxonomy:
 
 def parse_taxonomy(data: dict) -> Taxonomy:
     parsed = _TaxonomyFile.model_validate(data)
-    aspects = {a.aspect_id: Aspect(a.aspect_id, a.display_name, a.description, a.definition) for a in parsed.aspects}
+    aspects = {
+        a.aspect_id: Aspect(a.aspect_id, a.display_name, a.description or a.definition, a.definition)
+        for a in parsed.aspects
+    }
     categories = {category: tuple(ids) for category, ids in parsed.categories.items()}
     return Taxonomy(version=parsed.taxonomy_version, aspects=aspects, categories=categories)
 

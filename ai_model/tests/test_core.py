@@ -64,7 +64,7 @@ def test_successful_analysis(taxonomy, review):
 
 
 def test_semantic_invalid_output_is_not_retried(taxonomy, review):
-    backend = FakeBackend(done(model_json(("sound_quality", "positive", "Sạc nhanh"))))
+    backend = FakeBackend(done(model_json(("protection", "positive", "Sạc nhanh"))))
     result = make_core(taxonomy, backend).analyze(review)
     assert result.status is PredictionStatus.invalid_output and result.predictions == []
     assert "aspect_not_applicable" in result.error_message

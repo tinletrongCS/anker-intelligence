@@ -10,7 +10,7 @@ Ba lớp dữ liệu được tách rõ:
 
 Nguồn sự thật cho enum và tên field (có test đối chiếu tự động, xem tests/test_contracts.py):
 - ``database/migrations/001_init.sql``: sentiment (dòng 114), status (dòng 100), ingest_mode (dòng 72).
-- ``database/migrations/002_reference_data.sql``: 4 category_id.
+- ``database/migrations/004_taxonomy_v2.sql`` (origin/main): 5 category_id của taxonomy_v2 (= conf/taxonomy_v2.json).
 - Google Sheet ``06_Hop_dong_du_lieu`` mục C.
 
 CONTRACT DELTA (chưa được R1/R4 duyệt, xem docstring từng field có ghi "DELTA"):
@@ -19,9 +19,7 @@ CONTRACT DELTA (chưa được R1/R4 duyệt, xem docstring từng field có ghi
 - ``error_message``, ``evidence_grounded`` trong result: có cột trong DB nhưng chưa có trong sheet.
 - ``prediction_set_id`` trong request là TÙY CHỌN; worker cấu hình version là nguồn duy nhất (xem core.py).
 """
-
-from __future__ import annotations
-
+# src/contracts.py
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -52,12 +50,17 @@ class PredictionStatus(StrEnum):
 
 
 class CategoryId(StrEnum):
-    """002_reference_data.sql — 4 nhóm sản phẩm cố định."""
+    """004_taxonomy_v2.sql — 5 ngành của taxonomy_v2.
 
-    charger = "charger"
-    cable = "cable"
+    Category legacy của taxonomy_v1 (charger, earphones) vẫn còn trong dim_category cho dữ liệu cũ, nhưng
+    worker không nhận: request mang category ngoài danh sách này bị từ chối (DLQ), không thành kết quả rỗng.
+    """
+
+    wired_charger = "wired_charger"
+    wireless_charger = "wireless_charger"
     power_bank = "power_bank"
-    earphones = "earphones"
+    cable = "cable"
+    phone_case = "phone_case"
 
 
 class IngestMode(StrEnum):

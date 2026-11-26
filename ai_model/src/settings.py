@@ -6,9 +6,7 @@ Ghi đè bằng biến môi trường:
   Hai khóa cố định text-only và non-thinking KHÔNG ghi đè được.
 Version (prediction_set, prompt, taxonomy) chỉ đổi bằng file, để không có hai nguồn version mâu thuẫn.
 """
-
-from __future__ import annotations
-
+# src/settings.py
 import os
 import tomllib
 from collections.abc import Mapping

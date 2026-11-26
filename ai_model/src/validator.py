@@ -9,9 +9,7 @@ Quy tắc (đã được owner duyệt trong AI-IMPL-01):
 - Evidence được tìm lại trên TEXT GỐC. Không tìm thấy → giữ prediction, evidence_grounded=false (chưa loại bỏ).
 - predictions rỗng → hợp lệ: review không nhắc aspect nào (không phải neutral).
 """
-
-from __future__ import annotations
-
+# src/validator.py
 import json
 from dataclasses import dataclass
 

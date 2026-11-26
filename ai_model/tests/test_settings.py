@@ -11,7 +11,7 @@ from src.settings import CONF_DIR, DEFAULT_RUNTIME_PATH, SettingsError, load_set
 
 def _write(tmp_path, text: str):
     """Chép conf/runtime.toml + taxonomy sang thư mục tạm, thay một đoạn để tạo lỗi."""
-    (tmp_path / "taxonomy_v1.json").write_text((CONF_DIR / "taxonomy_v1.json").read_text(encoding="utf-8"))
+    (tmp_path / "taxonomy_v2.json").write_text((CONF_DIR / "taxonomy_v2.json").read_text(encoding="utf-8"))
     path = tmp_path / "runtime.toml"
     path.write_text(text, encoding="utf-8")
     return path
@@ -25,7 +25,7 @@ def test_default_conf_loads_and_is_consistent():
     settings = load_settings(environ={})
     assert settings.source == DEFAULT_RUNTIME_PATH
     assert settings.prediction_set.prompt_version == PROMPT_VERSION
-    assert settings.prediction_set.taxonomy_version == settings.taxonomy.version == "taxonomy_v1"
+    assert settings.prediction_set.taxonomy_version == settings.taxonomy.version == "taxonomy_v2"
     assert settings.core.prediction_set_id == settings.prediction_set.prediction_set_id
     assert settings.prediction_set.model_name.startswith("Qwen/Qwen3.5-2B@")  # checkpoint chính hãng, có pin revision
     assert settings.llm.api_key is None
@@ -62,12 +62,12 @@ def test_conf_path_from_environment(tmp_path):
     ("old", "new", "error"),
     [
         ('prompt_version = "prompt_v1"', 'prompt_version = "prompt_v9"', SettingsError),
-        ('taxonomy_version = "taxonomy_v1"', 'taxonomy_version = "taxonomy_v2"', SettingsError),
+        ('taxonomy_version = "taxonomy_v2"', 'taxonomy_version = "taxonomy_v1"', SettingsError),
         ("length_retry_max_tokens = 768", "length_retry_max_tokens = 100", SettingsError),
         ('base_url = "http://127.0.0.1:8000"', 'base_url = "127.0.0.1:8000"', ValidationError),
         ("max_attempts = 3", "max_attempts = 0", ValidationError),
         ("[core]", "[core]\nunknown_key = 1", ValidationError),
-        ('id = "qwen35_2b_prompt_v1"', 'id = ""', ValidationError),
+        ('id = "qwen35_2b_prompt_v1_taxonomy_v2"', 'id = ""', ValidationError),
     ],
 )
 def test_invalid_conf_is_rejected(tmp_path, old, new, error):

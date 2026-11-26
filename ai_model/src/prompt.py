@@ -5,9 +5,7 @@
 - Không yêu cầu confidence.
 - System message cố định (tận dụng prefix cache); phần thay đổi theo category/review nằm ở user message.
 """
-
-from __future__ import annotations
-
+# src/prompt.py
 from typing import Any
 
 from .contracts import CategoryId, Sentiment
@@ -17,12 +15,13 @@ from .taxonomy import Taxonomy
 PROMPT_VERSION = "prompt_v1"
 SCHEMA_NAME = "absa_predictions"
 
-# Tên hiển thị theo 002_reference_data.sql
+# Tên hiển thị theo 004_taxonomy_v2.sql (dim_category.display_name)
 CATEGORY_DISPLAY = {
-    CategoryId.charger: "Củ sạc",
-    CategoryId.cable: "Cáp sạc",
+    CategoryId.wired_charger: "Sạc có dây",
+    CategoryId.wireless_charger: "Sạc không dây",
     CategoryId.power_bank: "Pin dự phòng",
-    CategoryId.earphones: "Tai nghe",
+    CategoryId.cable: "Cáp sạc",
+    CategoryId.phone_case: "Ốp điện thoại",
 }
 
 SYSTEM_PROMPT = """You annotate Vietnamese e-commerce product reviews for aspect-based sentiment analysis.

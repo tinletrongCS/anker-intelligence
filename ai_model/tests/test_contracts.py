@@ -16,7 +16,8 @@ from src.contracts import (
     ReviewInput,
     Sentiment,
 )
-from tests.conftest import MIGRATIONS
+from src.taxonomy import DEFAULT_TAXONOMY_PATH
+from tests.conftest import MIGRATION_TAXONOMY_V2, MIGRATIONS
 
 NOW = datetime(2026, 11, 25, 10, 15, 3, tzinfo=timezone(timedelta(hours=7)))
 
@@ -37,9 +38,18 @@ def test_enums_match_migration_checks():
     assert {m.value for m in IngestMode} == _check_values(sql, "ingest_mode")
 
 
-def test_categories_match_reference_data():
-    sql = (MIGRATIONS / "002_reference_data.sql").read_text(encoding="utf-8")
-    assert {c.value for c in CategoryId} == set(re.findall(r"\('([a-z_]+)',\s*'", sql))
+def test_categories_match_taxonomy_file():
+    import json
+
+    data = json.loads(DEFAULT_TAXONOMY_PATH.read_text(encoding="utf-8"))
+    assert {c.value for c in CategoryId} == set(data["categories"])
+
+
+@pytest.mark.skipif(not MIGRATION_TAXONOMY_V2.exists(), reason="004_taxonomy_v2.sql chưa có trong worktree")
+def test_categories_match_migration_004():
+    sql = MIGRATION_TAXONOMY_V2.read_text(encoding="utf-8")
+    block = sql.split("INSERT INTO dim_category", 1)[1].split(";", 1)[0]
+    assert {c.value for c in CategoryId} == set(re.findall(r"\('([a-z_]+)',\s*'", block))
 
 
 # --- Request -------------------------------------------------------------------
@@ -47,7 +57,7 @@ def test_categories_match_reference_data():
 
 def test_minimal_request_is_valid(request_payload):
     review = ReviewInput.model_validate(request_payload)
-    assert review.category_id is CategoryId.charger
+    assert review.category_id is CategoryId.wired_charger
     assert review.prediction_set_id is None
 
 
@@ -70,6 +80,8 @@ def test_request_required_fields(request_payload, field):
     [
         ("schema_version", "absa_request_v2"),
         ("category_id", "laptop"),
+        ("category_id", "charger"),  # category legacy taxonomy_v1
+        ("category_id", "wall_car_charger"),  # tên cũ trước khi đổi thành wired_charger
         ("review_key", ""),
         ("review_key", " source:shop:rv_1"),
         ("content_hash", "   "),

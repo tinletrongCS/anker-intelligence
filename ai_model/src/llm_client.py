@@ -9,9 +9,7 @@ Phân loại lỗi:
 Request luôn tắt thinking (chat_template_kwargs.enable_thinking=false), temperature 0 và dùng
 response_format json_schema (API hiện hành của vLLM; không dùng guided_json đã bị bỏ từ v0.12).
 """
-
-from __future__ import annotations
-
+# src/llm_client.py
 import time
 from collections.abc import Callable
 from dataclasses import dataclass

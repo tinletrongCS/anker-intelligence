@@ -5,13 +5,13 @@
 # Một prediction_set = model + prompt + taxonomy (bảng prediction_set, 001_init.sql:85-92).
 # Đổi bất kỳ thành phần nào thì đổi luôn id. Chưa đăng ký vào DB.
 [prediction_set]
-id = "qwen35_2b_prompt_v1"
+id = "qwen35_2b_prompt_v1_taxonomy_v2"
 model_name = "Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc"
 prompt_version = "prompt_v1"      # phải trùng src/prompt.py PROMPT_VERSION
-taxonomy_version = "taxonomy_v1"  # phải trùng taxonomy_version trong file taxonomy
+taxonomy_version = "taxonomy_v2"  # phải trùng taxonomy_version trong file taxonomy
 
 [taxonomy]
-path = "taxonomy_v1.json"  # tương đối với thư mục chứa file này
+path = "taxonomy_v2.json"  # tương đối với thư mục chứa file này; = docs/taxonomy_v2.json của backend
 
 # Endpoint OpenAI-compatible của vLLM serve (B1/B2 chưa chạy)
 [llm]

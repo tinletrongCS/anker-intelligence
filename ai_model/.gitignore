@@ -3,3 +3,4 @@ weights/
 datasets/
 .ruff_cache/
 externals/
+eval/

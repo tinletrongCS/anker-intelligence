@@ -54,7 +54,7 @@ def test_smoke_fixtures_are_valid_requests_without_labels_or_rating():
     reviews, digest = load_fixtures(DEFAULT_FIXTURES)
     assert 30 <= len(reviews) <= 50
     assert len({(r.review_key, r.content_hash) for r in reviews}) == len(reviews)
-    assert {r.category_id.value for r in reviews} == {"charger", "cable", "power_bank", "earphones"}
+    assert {r.category_id.value for r in reviews} == {"wired_charger", "cable", "power_bank"}
     raw = DEFAULT_FIXTURES.read_text(encoding="utf-8")
     assert "rating" not in raw and "aspect" not in raw  # không mang nhãn seed vào benchmark
     assert len(digest) == 64

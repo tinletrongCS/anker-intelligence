@@ -4,6 +4,9 @@ Nguồn: backend/scripts/fixtures/seed_data.py (REVIEWS + EDITED_REVIEW), đọc
 Đây là review viết tay để dev, KHÔNG phải dữ liệu thật và KHÔNG có nhãn gold: chỉ dùng đo VRAM, latency,
 throughput, JSON validity. Không dùng để kết luận chất lượng ABSA (G2).
 
+Seed của backend trong worktree này còn dùng category taxonomy_v1: ``charger`` được đổi thành ``wired_charger``
+(taxonomy_v2), review ``earphones`` bị bỏ vì taxonomy_v2 không có ngành tai nghe.
+
     python -m eval.build_smoke_fixtures   # ghi lại eval/fixtures/smoke_reviews.jsonl (tất định)
 """
 
@@ -19,6 +22,8 @@ from src.contracts import REQUEST_SCHEMA_VERSION, ReviewInput
 AI_ROOT = Path(__file__).resolve().parents[1]
 SEED_DATA = AI_ROOT.parent / "backend" / "scripts" / "fixtures" / "seed_data.py"
 OUTPUT = AI_ROOT / "eval" / "fixtures" / "smoke_reviews.jsonl"
+# category taxonomy_v1 trong seed -> taxonomy_v2; None = không có ngành tương ứng, bỏ review
+LEGACY_CATEGORY = {"charger": "wired_charger", "earphones": None}
 
 
 def _seed_tree() -> dict[str, ast.AST]:
@@ -50,12 +55,16 @@ def build_requests() -> list[ReviewInput]:
     for review_no, product_no, text in texts:
         if not text.strip():
             continue  # review không có text không được gửi cho AI
+        category = products[product_no - 1][0]
+        category = LEGACY_CATEGORY.get(category, category)
+        if category is None:
+            continue
         requests.append(
             ReviewInput(
                 schema_version=REQUEST_SCHEMA_VERSION,
                 review_key=f"seed:shop:rv_{review_no:03d}",
                 content_hash="sha256:" + hashlib.sha256(text.encode()).hexdigest(),
-                category_id=products[product_no - 1][0],
+                category_id=category,
                 text=text,
             )
         )

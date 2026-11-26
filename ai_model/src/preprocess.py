@@ -5,16 +5,12 @@ Nguyên tắc:
 - KHÔNG sửa teencode, chính tả hay diễn giải lại nội dung review.
 - Text gốc (raw) luôn được giữ nguyên; evidence trả ra là một lát cắt của raw, không phải của text đã làm sạch.
 """
-
-from __future__ import annotations
-
+# src/preprocess.py
 import re
 import unicodedata
 from dataclasses import dataclass
 
 DEFAULT_MAX_CHARS = 1500
-
-# Ký tự vô hình hay gặp khi copy từ web/app: zero-width space/joiner, word joiner, BOM, soft hyphen
 _INVISIBLE = frozenset({"​", "‌", "‍", "⁠", "﻿", "­"})
 # Dấu bao quanh mà model hay tự thêm vào evidence
 _EVIDENCE_WRAPPERS = " \t\n\r\"'`“”‘’«»"
@@ -29,7 +25,6 @@ def _is_dropped(ch: str) -> bool:
 
 
 def clean_text(raw: str) -> str:
-    """NFC + bỏ ký tự điều khiển/vô hình + gộp khoảng trắng. Giữ xuống dòng (gộp nhiều dòng trống thành một)."""
     out: list[str] = []
     for ch in unicodedata.normalize("NFC", raw):
         if _is_dropped(ch):
@@ -44,12 +39,11 @@ def clean_text(raw: str) -> str:
 
 @dataclass(frozen=True)
 class PreparedText:
-    raw: str  # text gốc, nguyên văn như trong request
-    text: str  # text đã làm sạch (và có thể đã cắt) để đưa vào prompt
+    raw: str
+    text: str
     truncated: bool
-    cleaned_length: int  # độ dài text đã làm sạch TRƯỚC khi cắt
-
-
+    cleaned_length: int
+    
 def prepare_text(raw: str, max_chars: int = DEFAULT_MAX_CHARS) -> PreparedText:
     """Làm sạch và cắt text nếu quá dài. Cắt tại khoảng trắng gần nhất nếu không mất quá 20% đoạn cuối."""
     if max_chars < 1:
@@ -62,12 +56,6 @@ def prepare_text(raw: str, max_chars: int = DEFAULT_MAX_CHARS) -> PreparedText:
     if boundary >= int(max_chars * 0.8):
         cut = cut[:boundary]
     return PreparedText(raw=raw, text=cut.rstrip(), truncated=True, cleaned_length=len(cleaned))
-
-
-# ---------------------------------------------------------------------------
-# Evidence grounding
-# ---------------------------------------------------------------------------
-
 
 def _units(raw: str) -> list[tuple[int, int]]:
     """Chia raw thành các đơn vị (ký tự gốc + các dấu kết hợp theo sau), để NFD/NFC không làm lệch vị trí."""
@@ -101,7 +89,6 @@ def _normalize_with_map(raw: str) -> tuple[str, list[tuple[int, int]]]:
         chars.pop()
         spans.pop()
     return "".join(chars), spans
-
 
 def locate_evidence(raw: str, evidence: str) -> str | None:
     """Trả về đoạn NGUYÊN VĂN trong raw tương ứng với evidence, hoặc None nếu không tìm thấy.

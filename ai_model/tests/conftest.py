@@ -11,6 +11,9 @@ AI_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = AI_ROOT.parent
 MIGRATIONS = REPO_ROOT / "database" / "migrations"
 SEED_DATA = REPO_ROOT / "backend" / "scripts" / "fixtures" / "seed_data.py"
+# Backend đọc docs/taxonomy_v2.json và migration 004 (có trên origin/main). Worktree có thể chưa có hai file này.
+BACKEND_TAXONOMY = REPO_ROOT / "docs" / "taxonomy_v2.json"
+MIGRATION_TAXONOMY_V2 = MIGRATIONS / "004_taxonomy_v2.sql"
 
 # Cấu hình tường minh cho unit test, không phụ thuộc giá trị đang đặt trong conf/runtime.toml
 TEST_LLM = LLMConfig(
@@ -23,7 +26,7 @@ TEST_LLM = LLMConfig(
     backoff_max_s=8.0,
 )
 TEST_CORE = CoreConfig(
-    prediction_set_id="qwen35_2b_prompt_v1", max_chars=1500, max_tokens=384, length_retry_max_tokens=768
+    prediction_set_id="qwen35_2b_prompt_v1_taxonomy_v2", max_chars=1500, max_tokens=384, length_retry_max_tokens=768
 )
 
 
@@ -38,7 +41,7 @@ def request_payload() -> dict:
         "schema_version": "absa_request_v1",
         "review_key": "source:shop:rv_123",
         "content_hash": "sha256:9f2c",
-        "category_id": "charger",
+        "category_id": "wired_charger",
         "text": "Sạc nhanh nhưng nóng.",
     }
 

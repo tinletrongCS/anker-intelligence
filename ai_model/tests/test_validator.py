@@ -10,7 +10,7 @@ from tests.conftest import model_json
 REVIEW = "Sạc nhanh nhưng nóng. Giá hơi cao nhưng đáng tiền."
 
 
-def _validate(content: str, taxonomy, raw: str = REVIEW, category: str = "charger"):
+def _validate(content: str, taxonomy, raw: str = REVIEW, category: str = "wired_charger"):
     return validate_model_output(content, raw_text=raw, category=category, taxonomy=taxonomy)
 
 
@@ -62,9 +62,9 @@ def test_unknown_aspect_is_invalid(taxonomy):
 
 
 def test_aspect_from_other_category_is_invalid(taxonomy):
-    outcome = _validate(model_json(("sound_quality", "positive", "Sạc nhanh")), taxonomy)
+    outcome = _validate(model_json(("protection", "positive", "Sạc nhanh")), taxonomy)
     assert outcome.status is PredictionStatus.invalid_output
-    assert outcome.error_message.startswith("aspect_not_applicable: sound_quality")
+    assert outcome.error_message.startswith("aspect_not_applicable: protection")
 
 
 def test_duplicate_same_sentiment_is_deduplicated(taxonomy):

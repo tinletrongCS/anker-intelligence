@@ -9,9 +9,7 @@ Ngữ nghĩa lỗi đối với worker:
   Lỗi serving không bao giờ bị ghi thành kết quả ABSA hàng loạt.
 - Ném PredictionSetMismatchError (contract sai): đưa message vào DLQ, không phân tích.
 """
-
-from __future__ import annotations
-
+# src/core.py
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
