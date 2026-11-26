@@ -1,0 +1,110 @@
+{
+  "prediction_set_id": "ps_v1",
+  "overview": {
+    "review_count": 9,
+    "text_review_count": 7,
+    "predicted_count": 4,
+    "predicted_coverage": 0.5714285714285714
+  },
+  "base_counts": [
+    {
+      "category_id": "product_line_a",
+      "product_key": "src:shop:p_001",
+      "window_start": "2026-11-16",
+      "review_count": 7,
+      "text_review_count": 6,
+      "predicted_count": 3,
+      "predicted_coverage": 0.5
+    },
+    {
+      "category_id": "product_line_b",
+      "product_key": "src:shop:p_002",
+      "window_start": "2026-11-16",
+      "review_count": 1,
+      "text_review_count": 1,
+      "predicted_count": 1,
+      "predicted_coverage": 1.0
+    },
+    {
+      "category_id": "product_line_c",
+      "product_key": "src:shop:p_003",
+      "window_start": "2026-11-16",
+      "review_count": 1,
+      "text_review_count": 0,
+      "predicted_count": 0,
+      "predicted_coverage": null
+    }
+  ],
+  "mart_aspect_window": [
+    {
+      "category_id": "product_line_a",
+      "product_key": "src:shop:p_001",
+      "window_start": "2026-11-16",
+      "aspect_id": "performance",
+      "review_count": 7,
+      "text_review_count": 6,
+      "predicted_count": 3,
+      "predicted_coverage": 0.5,
+      "mention_count": 1,
+      "negative_count": 0,
+      "negative_rate": 0.0,
+      "complaint_prevalence": 0.0
+    },
+    {
+      "category_id": "product_line_a",
+      "product_key": "src:shop:p_001",
+      "window_start": "2026-11-16",
+      "aspect_id": "thermal_behavior",
+      "review_count": 7,
+      "text_review_count": 6,
+      "predicted_count": 3,
+      "predicted_coverage": 0.5,
+      "mention_count": 2,
+      "negative_count": 2,
+      "negative_rate": 1.0,
+      "complaint_prevalence": 0.3333333333333333
+    },
+    {
+      "category_id": "product_line_b",
+      "product_key": "src:shop:p_002",
+      "window_start": "2026-11-16",
+      "aspect_id": "battery_life",
+      "review_count": 1,
+      "text_review_count": 1,
+      "predicted_count": 1,
+      "predicted_coverage": 1.0,
+      "mention_count": 1,
+      "negative_count": 0,
+      "negative_rate": 0.0,
+      "complaint_prevalence": 0.0
+    },
+    {
+      "category_id": "product_line_b",
+      "product_key": "src:shop:p_002",
+      "window_start": "2026-11-16",
+      "aspect_id": "comfort",
+      "review_count": 1,
+      "text_review_count": 1,
+      "predicted_count": 1,
+      "predicted_coverage": 1.0,
+      "mention_count": 1,
+      "negative_count": 1,
+      "negative_rate": 1.0,
+      "complaint_prevalence": 1.0
+    },
+    {
+      "category_id": "product_line_b",
+      "product_key": "src:shop:p_002",
+      "window_start": "2026-11-16",
+      "aspect_id": "sound_quality",
+      "review_count": 1,
+      "text_review_count": 1,
+      "predicted_count": 1,
+      "predicted_coverage": 1.0,
+      "mention_count": 1,
+      "negative_count": 0,
+      "negative_rate": 0.0,
+      "complaint_prevalence": 0.0
+    }
+  ]
+}
