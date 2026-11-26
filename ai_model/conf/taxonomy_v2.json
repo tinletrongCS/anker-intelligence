@@ -1,0 +1,34 @@
+{
+  "taxonomy_version": "taxonomy_v2",
+  "aspects": [
+    {"aspect_id": "durability", "display_name": "Độ bền / lỗi hỏng", "definition": "Malfunction or failure, either out of the box (dead on arrival, never worked, defective) or over time (stops working, breaks, frays, degrades); also lasting well."},
+    {"aspect_id": "build_quality", "display_name": "Chất lượng hoàn thiện", "definition": "Materials, sturdiness and finish as received: feels solid, well made, cheap or flimsy. No time element; failures belong to durability."},
+    {"aspect_id": "compatibility", "display_name": "Tương thích", "definition": "Works or not with specific devices, standards (Quick Charge, PD, MFi) or cases; 'accessory not supported'. Physical looseness belongs to connector_fit."},
+    {"aspect_id": "price_value", "display_name": "Giá / đáng tiền", "definition": "Price and value for money: cheap, expensive, worth it, overpriced."},
+    {"aspect_id": "customer_support", "display_name": "Hỗ trợ / bảo hành", "definition": "Warranty, replacement, refund, or contact with the seller or Anker support."},
+    {"aspect_id": "safety_hazard", "display_name": "An toàn", "definition": "Fire, smoke, sparks, melting, burning smell, swollen battery, or damage to a connected device. Merely warm or hot belongs to thermal_behavior."},
+    {"aspect_id": "charging_speed", "display_name": "Tốc độ sạc", "definition": "How fast it charges the connected device: fast, slow, wattage, Quick Charge or PD speed, 'takes forever'."},
+    {"aspect_id": "size_portability", "display_name": "Kích thước / gọn nhẹ", "definition": "Size, weight, compactness, foldable plug, easy or hard to carry and travel with."},
+    {"aspect_id": "connector_fit", "display_name": "Độ khít đầu cắm", "definition": "Physical fit of the plug or connector in an outlet, car socket or port: snug, loose, wobbly, falls out, must be held at an angle."},
+    {"aspect_id": "thermal_behavior", "display_name": "Nhiệt độ", "definition": "Gets warm or hot, or stays cool, during use, without fire, smoke, melting or damage."},
+    {"aspect_id": "indicator_light", "display_name": "Đèn báo", "definition": "LED or indicator light: too bright, blinking, confusing, misleading, or useful."},
+    {"aspect_id": "placement_alignment", "display_name": "Vị trí đặt máy", "definition": "Phone must sit on an exact spot; slides off, stops charging when moved; stand angle or orientation."},
+    {"aspect_id": "noise", "display_name": "Tiếng ồn", "definition": "Fan noise, coil whine, buzzing or other sounds from the charger."},
+    {"aspect_id": "battery_capacity", "display_name": "Dung lượng pin", "definition": "Real capacity: how many full charges it gives, mAh versus claim, how long it holds charge while stored."},
+    {"aspect_id": "recharge_time", "display_name": "Thời gian nạp lại", "definition": "Time or speed to recharge the power bank itself; input speed; pass-through charging."},
+    {"aspect_id": "cable_length", "display_name": "Độ dài cáp", "definition": "Cable length: right length, too short, too long."},
+    {"aspect_id": "data_transfer", "display_name": "Truyền dữ liệu", "definition": "Data sync, file transfer speed, OTG or adapter data function."},
+    {"aspect_id": "protection", "display_name": "Bảo vệ", "definition": "Protection against drops, scratches and impact; raised edges around the screen or camera."},
+    {"aspect_id": "fit_cutouts", "display_name": "Độ vừa / lỗ khoét", "definition": "How the case fits the phone; buttons, port and camera cutouts aligned, blocked or hard to press."},
+    {"aspect_id": "grip_feel", "display_name": "Độ bám tay", "definition": "Grip, slipperiness, texture, feel in hand, fingerprints."},
+    {"aspect_id": "appearance", "display_name": "Ngoại hình", "definition": "Look, color, clarity, design; yellowing or discoloration."},
+    {"aspect_id": "slimness", "display_name": "Độ mỏng", "definition": "Thin or bulky; how much size the case adds to the phone."}
+  ],
+  "categories": {
+    "wired_charger": ["charging_speed", "size_portability", "connector_fit", "thermal_behavior", "indicator_light", "durability", "compatibility", "price_value", "customer_support", "safety_hazard"],
+    "wireless_charger": ["charging_speed", "placement_alignment", "noise", "thermal_behavior", "indicator_light", "durability", "compatibility", "price_value", "customer_support", "safety_hazard"],
+    "power_bank": ["battery_capacity", "size_portability", "charging_speed", "recharge_time", "thermal_behavior", "durability", "compatibility", "price_value", "customer_support", "safety_hazard"],
+    "cable": ["charging_speed", "cable_length", "connector_fit", "data_transfer", "durability", "build_quality", "compatibility", "price_value", "customer_support", "safety_hazard"],
+    "phone_case": ["protection", "fit_cutouts", "grip_feel", "appearance", "slimness", "durability", "build_quality", "compatibility", "price_value"]
+  }
+}

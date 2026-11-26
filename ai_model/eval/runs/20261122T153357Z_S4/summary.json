@@ -1,0 +1,41 @@
+{
+  "run_id": "S4",
+  "run_dir": "eval/runs/20261122T153357Z_S4",
+  "startup_s": 56.038450414998806,
+  "requests": 39,
+  "completed": 39,
+  "failed": 0,
+  "failed_by_type": {},
+  "timeouts": 0,
+  "status_counts": {
+    "ok": 39
+  },
+  "error_codes": {},
+  "latency_s": {
+    "p50": 1.1468333670054562,
+    "p95": 1.8616220781914308,
+    "max": 2.2658895130007295,
+    "cold_first": 2.2658895130007295,
+    "warm_p50": 1.140448608501174,
+    "warm_p95": 1.6046372376047653
+  },
+  "throughput": {
+    "reviews_per_min": 53.11187123073676,
+    "output_tokens_per_s": 27.727385279264087,
+    "mean_prompt_tokens": 587.7435897435897,
+    "request_phase_wall_s": 44.05794685399451
+  },
+  "json_validity_first_attempt": 1.0,
+  "status_ok_rate": 1.0,
+  "length_retries": 0,
+  "predictions": 36,
+  "evidence_grounding_rate": 1.0,
+  "status": "COMPLETED",
+  "server_exit_code": 0,
+  "vram_mib": {
+    "baseline_before_run": 539,
+    "peak_total": 5438,
+    "samples": 190
+  },
+  "finished_at": "2026-11-22T15:35:39+00:00"
+}
