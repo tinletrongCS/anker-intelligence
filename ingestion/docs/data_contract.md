@@ -59,7 +59,7 @@
 
 ## 2. Hợp đồng Schema & Kiểu dữ liệu (Raw Event vs. Cleaned Review)
 
-### 2.1 Raw Review Event Schema (Đầu vào Kafka `amazon.reviews.raw`)
+### 2.1 Raw Review Event Schema (Đầu vào Kafka `reviews.raw.v1`)
 Bản ghi đẩy vào topic raw giữ nguyên cấu trúc từ `raw_reviews_sample.jsonl` và **bắt buộc bọc thêm metadata kỹ thuật ingestion**:
 
 | Tên trường | Kiểu JSON | Bắt buộc | Nguồn / Ý nghĩa |
@@ -80,7 +80,7 @@ Bản ghi đẩy vào topic raw giữ nguyên cấu trúc từ `raw_reviews_samp
 | `helpful_vote` | `integer` | NULLABLE | Số lượt bình chọn hữu ích (mặc định `0` nếu null). |
 | `verified_purchase` | `boolean` | NULLABLE | Đánh dấu đã mua hàng xác thực trên Amazon. |
 
-### 2.2 Cleaned Review Schema (Đầu ra Kafka `amazon.reviews.cleaned` & PostgreSQL `fact_cleaned_reviews`)
+### 2.2 Cleaned Review Schema (Đầu ra Kafka `reviews.cleaned.v1` & PostgreSQL `fact_cleaned_reviews`)
 
 | Tên trường | Kiểu chuẩn (PG / JSON) | Bắt buộc | Quy tắc chuẩn hóa & Ý nghĩa nghiệp vụ |
 |---|---|---|---|
@@ -134,7 +134,7 @@ Bản ghi đẩy vào topic raw giữ nguyên cấu trúc từ `raw_reviews_samp
 | Vấn đề thực tế đã phát hiện | Tỷ lệ / Số lượng | Luật xử lý chuẩn hóa | Phân loại |
 |---|---:|---|---|
 | `text` là chuỗi rỗng `""` | 43 dòng (`0.02%`) | Giữ lại bản ghi, gắn `is_empty_text = TRUE`, gán `full_text_for_nlp = review_title_clean` *(để trống nếu title cũng bị loại)*. | Soft Flag |
-| Title Amazon tự sinh `One/Two/…/Five Star(s)` (~13%) | ~21k dòng | Không ghép title vào `full_text_for_nlp` nếu khớp `^(one\|two\|three\|four\|five) stars?$` (không phân biệt hoa thường). | Transform |
+| Title Amazon tự sinh lộ sao (~13%) | ~21k dòng | Bỏ title nếu là sao dạng chữ (`Five Stars`), số (`5 stars!`), hoặc ký tự (`*****` / `★★★`), kể cả đuôi dấu câu/emoji. | Transform |
 | Title trùng / tiền tố cắt `...` của `text` | ~14k dòng | Bỏ title khỏi `full_text_for_nlp` (tránh lặp chữ). | Transform |
 | Token rỗng `None` / `N/A` | ~61 dòng | Coi như chuỗi rỗng trước khi ghép NLP. | Transform |
 | Thẻ `[[VIDEOID:...]]` / `[[ASIN:...]]`, URL, email, SĐT | vài trăm dòng | Xóa VIDEOID; `[[ASIN:X tên]]` → giữ `tên`; bỏ URL; che email/SĐT thành `[email]` / `[phone]`. | Transform |
@@ -157,7 +157,7 @@ Bất kỳ message nào vi phạm luật **Hard Reject** sẽ **không** làm cr
    - `ERR_INVALID_TIMESTAMP`: `timestamp` sai kiểu hoặc ngoài khoảng thời gian hợp lệ.
    - `ERR_ORPHAN_PARENT_ASIN`: `parent_asin` không khớp bảng `dim_products`.
    - `ERR_DB_WRITE_FAILED`: Lỗi ghi PostgreSQL sau khi đã hết số lần retry (mặc định 3 lần với exponential backoff).
-2. Đẩy sự kiện lỗi vào Kafka topic `amazon.reviews.dlq` (và ghi log structured JSON + tùy chọn ghi bảng `ops_dead_letter_events` trong PostgreSQL).
+2. Đẩy sự kiện lỗi vào Kafka topic `pipeline.dlq.v1` (và ghi log structured JSON + tùy chọn ghi bảng `ops_dead_letter_events` trong PostgreSQL).
 3. Commit offset của Kafka consumer để luồng chính tiếp tục xử lý không bị tắc nghẽn (*non-blocking pipeline*).
 
 ---
@@ -168,18 +168,21 @@ Bất kỳ message nào vi phạm luật **Hard Reject** sẽ **không** làm cr
 
 | Topic Name | Mục đích | Partitions (đề xuất) | Partition Key | Retention | Compression |
 |---|---|---:|---|---|---|
-| `amazon.reviews.raw` | Hứng sự kiện raw review từ Producer (replay từ JSONL hoặc giả lập stream) | `6` | `parent_asin` | 7 ngày | `lz4` hoặc `snappy` |
-| `amazon.reviews.cleaned` | Chứa bản ghi đã làm sạch & chuẩn hóa, sẵn sàng cho DB Sink / Stream Consumer | `6` | `parent_asin` | 7 ngày | `lz4` hoặc `snappy` |
-| `amazon.reviews.dlq` | Chứa bản ghi lỗi (malformed / schema violation / orphan key / DB failure) | `3` | `event_id` | 30 ngày | `gzip` |
+| `reviews.raw.v1` | Hứng sự kiện raw review (khớp anker-intelligence R1) | `6` | `parent_asin` | 7 ngày | `lz4` hoặc `snappy` |
+| `reviews.cleaned.v1` | Bản ghi DI đã làm sạch & chuẩn hóa (trước DE silver) | `6` | `parent_asin` | 7 ngày | `lz4` hoặc `snappy` |
+| `pipeline.dlq.v1` | Bản ghi lỗi / quarantine (khớp anker-intelligence DLQ) | `3` | `event_id` | 30 ngày | `gzip` |
+| `absa.requests.live.v1` / `absa.requests.bulk.v1` | Hàng đợi request AI (R1 router → R3) | `3` | `review_key` | 7 ngày | `lz4` |
+| `absa.results.v1` | Kết quả ABSA từ AI worker | `3` | `review_key` | 7 ngày | `lz4` |
+| `silver.anker.reviews.clean.v1` / `filtered.v1` | Silver DE sau lọc Anker + taxonomy v2 | `3` | `review_key` | 7 ngày | `lz4` |
 
-> **Lý do chọn `parent_asin` làm Partition Key:** Đảm bảo mọi review của cùng một sản phẩm luôn đi vào cùng một partition theo đúng thứ tự xử lý — tối ưu cho cả việc kiểm tra trùng lặp lẫn tính toán cửa sổ thời gian (sliding window) cảnh báo sớm theo từng sản phẩm ở các bước sau.
+> **Lý do chọn `parent_asin` làm Partition Key (raw/cleaned):** Đảm bảo mọi review của cùng một sản phẩm luôn đi vào cùng một partition theo đúng thứ tự xử lý — tối ưu cho cả việc kiểm tra trùng lặp lẫn tính toán cửa sổ thời gian (sliding window) cảnh báo sớm theo từng sản phẩm ở các bước sau.
 
-#### Mẫu JSON Message trên `amazon.reviews.dlq`
+#### Mẫu JSON Message trên `pipeline.dlq.v1`
 ```json
 {
   "dlq_id": "550e8400-e29b-41d4-a716-446655440000",
   "event_id": "c7b8f9a1-2e4d-4c1a-9b3a-1f2e3d4c5b6a",
-  "source_topic": "amazon.reviews.raw",
+  "source_topic": "reviews.raw.v1",
   "source_partition": 2,
   "source_offset": 104521,
   "error_code": "ERR_INVALID_RATING",
@@ -330,4 +333,4 @@ Bản Data Contract **v1.0** đã chốt thống nhất theo **Phương án A (H
 | 3 | **Nhiễu phụ kiện bên thứ 3 (`Hermitshell`, `khanka`...)** | **Giữ lại** trong `fact_cleaned_reviews` kèm cờ `is_official_store = FALSE` để bảo toàn audit; tự động lọc `is_official_store = TRUE` trong View `vw_prod_cleaned_reviews`. |
 | 4 | **Tên bảng & khóa nối với Model** | `dim_products` (`PK: parent_asin`), `fact_cleaned_reviews` (`PK: review_id = SHA-256(user_id\|asin\|raw_timestamp_ms)`), `vw_prod_cleaned_reviews`. |
 | 5 | **Cô lập dữ liệu Test lỗi & Đo độ trễ** | Dùng **chung topic/bảng** kết hợp `is_test = TRUE` + tiền tố `batch_id = test_...` + View `vw_prod_cleaned_reviews` (`WHERE is_test = FALSE AND is_official_store = TRUE`). |
-| 6 | **Lưu trữ Dead-Letter (DLQ)** | **Dùng cả hai:** Đẩy ra Kafka topic `amazon.reviews.dlq` đồng thời ghi vào bảng `ops_dead_letter_events` trong PostgreSQL để phục vụ truy vấn/báo cáo kiểm thử lỗi. |
+| 6 | **Lưu trữ Dead-Letter (DLQ)** | **Dùng cả hai:** Đẩy ra Kafka topic `pipeline.dlq.v1` đồng thời ghi vào bảng `ops_dead_letter_events` trong PostgreSQL để phục vụ truy vấn/báo cáo kiểm thử lỗi. |

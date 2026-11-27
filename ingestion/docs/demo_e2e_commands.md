@@ -17,7 +17,7 @@
    ```powershell
    docker compose ps
    ```
-4. Mở sẵn **Kafka UI** trên trình duyệt: `http://localhost:8080` (vào sẵn tab **Topics** để trình chiếu trực tiếp `amazon.reviews.raw`, `amazon.reviews.cleaned`, `amazon.reviews.dlq`).
+4. Mở sẵn **Kafka UI** trên trình duyệt: `http://localhost:8080` (vào sẵn tab **Topics** để trình chiếu `reviews.raw.v1`, `reviews.cleaned.v1`, `pipeline.dlq.v1`).
 
 ---
 
@@ -53,7 +53,7 @@ Giữ **Terminal 1** chạy liên tục Cleaning Consumer:
 ```powershell
 python src/cleaning_consumer.py
 ```
-**Kết quả kỳ vọng:** Hiện dòng `Cleaning Consumer đã sẵn sàng | topic=amazon.reviews.raw | group=amazon-reviews-cleaner-v2`.
+**Kết quả kỳ vọng:** Hiện dòng `Cleaning Consumer đã sẵn sàng | topic=reviews.raw.v1 | group=amazon-reviews-cleaner-v3`.
 
 ---
 
@@ -75,7 +75,7 @@ Mở **Terminal 2** (để 2 cửa sổ cạnh nhau để giảng viên thấy T
 
 **Quan sát khi demo:**
 - **Terminal 1:** Log `Flushed batch | raw=300 | cleaned=... | dlq=0 | dedup_in_batch=...` nhảy ngay sau mỗi đợt.
-- **Kafka UI (`http://localhost:8080`):** Số lượng message ở `amazon.reviews.raw` và `amazon.reviews.cleaned` tăng đồng bộ, Consumer Lag về `0`.
+- **Kafka UI (`http://localhost:8080`):** Số lượng message ở `reviews.raw.v1` và `reviews.cleaned.v1` tăng đồng bộ, Consumer Lag về `0`.
 
 ---
 
@@ -93,7 +93,7 @@ python src/benchmark_and_fault_test.py --stress-count 5000 --auto-consumer
 
 **Kết quả kỳ vọng:**
 - In bảng **`OVERALL: PASS`** với **7/7 checks** xanh:
-  - `11/11` bản ghi lỗi nặng vào `ops_dead_letter_events` + `amazon.reviews.dlq`
+  - `11/11` bản ghi lỗi nặng vào `ops_dead_letter_events` + `pipeline.dlq.v1`
   - `3` bản ghi trùng khóa gộp còn `1` dòng thắng theo tie-breaking
   - Gỡ sạch HTML (`<br />`, `&#34;`) & fallback `title` khi `text=""`
   - `0` dòng test lọt vào View production `vw_prod_cleaned_reviews`

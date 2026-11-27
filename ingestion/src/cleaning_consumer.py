@@ -2,19 +2,21 @@
 """
 Step 5: Kafka KRaft Cleaning Consumer & Idempotent PostgreSQL Sink
 ==================================================================
-Đọc luồng sự kiện từ `amazon.reviews.raw`, thực hiện:
+Đọc luồng sự kiện từ `reviews.raw.v1`, thực hiện:
   1. Kiểm tra hợp lệ theo Data Contract v1.0 (JSON parse, required fields,
      rating in [1..5], timestamp hợp lệ, parent_asin tồn tại trong dim_products).
   2. Bản ghi vi phạm (Hard Reject) -> bọc DLQ Envelope -> đẩy ra topic
-     `amazon.reviews.dlq` & ghi bảng `ops_dead_letter_events` (không dừng luồng).
-  3. Bản ghi hợp lệ -> làm sạch text (HTML, title lộ số sao, title trùng/tiền tố,
-     thẻ VIDEOID/ASIN, URL, email/SĐT), chuẩn hóa UTC, tạo khóa
+     `pipeline.dlq.v1` & ghi bảng `ops_dead_letter_events` (không dừng luồng).
+  3. Bản ghi hợp lệ -> làm sạch text (HTML, title lộ số sao chữ/số/ký tự, title
+     trùng/tiền tố, thẻ VIDEOID/ASIN, URL, email/SĐT), chuẩn hóa UTC, tạo khóa
      `review_id = SHA-256(user_id|asin|raw_timestamp_ms)`, dedupe thêm theo
      `(user_id, text chuẩn hóa, review_date)` khi cùng nội dung đăng trên nhiều listing.
-  4. Đẩy bản ghi sạch sang `amazon.reviews.cleaned` và batch upsert idempotent
+  4. Đẩy bản ghi sạch sang `reviews.cleaned.v1` và batch upsert idempotent
      vào `fact_cleaned_reviews` (`ON CONFLICT (review_id) DO UPDATE`).
-  5. Chỉ commit Kafka offset SAU KHI PostgreSQL commit thành công (manual commit)
-     để đảm bảo không mất dữ liệu khi consumer bị tắt đột ngột.
+  5. Anker + taxonomy v2 → Silver clean (`de_lakehouse.silver_reviews_clean` +
+     `silver.anker.reviews.clean.v1`); có text → `absa.requests.*.v1` (chờ AI).
+     AI chưa chạy vẫn giữ ở Silver clean; ABSA vào Silver #2 khi có result.
+  6. Chỉ commit Kafka offset SAU KHI PostgreSQL commit thành công (manual commit).
 
 Lệnh chạy mẫu:
   # Chạy liên tục (mở 1 terminal riêng, nhấn Ctrl+C để dừng an toàn)
@@ -47,11 +49,17 @@ from common_config import (
     TOPIC_CLEANED,
     TOPIC_DLQ,
     TOPIC_RAW,
+    TOPIC_SILVER_CLEAN,
+    TOPIC_SILVER_FILTERED,
     PgConfig,
+    absa_request_topic_for_mode,
+    build_absa_request,
+    build_silver_clean_record,
     compose_nlp_text,
     compute_review_id,
     cross_listing_key,
     ensure_handoff_schema,
+    is_silver_clean_eligible,
     setup_logger,
     utc_now_iso,
 )
@@ -71,8 +79,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--group-id",
         type=str,
-        default="amazon-reviews-cleaner-v2",
-        help="Kafka Consumer Group ID (v2 = cleaning taxonomy/NLP handoff).",
+        default="amazon-reviews-cleaner-v3",
+        help="Kafka Consumer Group ID (v3 = star leak + anker-intelligence topics).",
     )
     parser.add_argument(
         "--batch-size",
@@ -390,7 +398,7 @@ def flush_batch_to_pg_and_kafka(
 ) -> Tuple[int, int, int]:
     """
     Ghi đồng bộ 1 micro-batch vào PostgreSQL (idempotent) và đẩy ra Kafka
-    (`amazon.reviews.cleaned` + `amazon.reviews.dlq`).
+    (`reviews.cleaned.v1` + `pipeline.dlq.v1`).
     """
     cleaned_buffer, cross_dropped = collapse_cross_listing_buffer(conn, cleaned_buffer)
     cleaned_count = len(cleaned_buffer)
@@ -440,7 +448,17 @@ def flush_batch_to_pg_and_kafka(
         ON CONFLICT (dlq_id) DO NOTHING;
     """
 
-    def _write_pg(buffer: Dict[str, Dict[str, Any]]) -> None:
+    def _write_pg(buffer: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Ghi fact + Silver clean/filtered. Trả về danh sách silver_clean records."""
+        silver_rows = [
+            build_silver_clean_record(r)
+            for r in buffer.values()
+            if is_silver_clean_eligible(r)
+        ]
+        filtered_rows = [
+            r for r in buffer.values()
+            if (not r.get("is_test")) and (not is_silver_clean_eligible(r))
+        ]
         with conn.cursor() as cur:
             if buffer:
                 review_rows = [
@@ -470,19 +488,83 @@ def flush_batch_to_pg_and_kafka(
                 ]
                 execute_values(cur, insert_dlq_sql, dlq_rows, page_size=500)
 
+            if silver_rows:
+                execute_values(
+                    cur,
+                    """
+                    INSERT INTO de_lakehouse.silver_reviews_clean (
+                        review_key, event_id, product_key, parent_asin, asin,
+                        brand_normalized, category_id, raw_product_category, product_title,
+                        rating, review_title_clean, review_text_clean, full_text_for_nlp,
+                        content_hash, has_text, review_created_at, fetched_at, batch_id, ingest_mode
+                    )
+                    VALUES %s
+                    ON CONFLICT (review_key) DO UPDATE SET
+                        event_id = EXCLUDED.event_id,
+                        category_id = EXCLUDED.category_id,
+                        review_title_clean = EXCLUDED.review_title_clean,
+                        review_text_clean = EXCLUDED.review_text_clean,
+                        full_text_for_nlp = EXCLUDED.full_text_for_nlp,
+                        content_hash = EXCLUDED.content_hash,
+                        has_text = EXCLUDED.has_text,
+                        fetched_at = EXCLUDED.fetched_at,
+                        batch_id = EXCLUDED.batch_id,
+                        ingest_mode = EXCLUDED.ingest_mode,
+                        processed_at = NOW()
+                    """,
+                    [
+                        (
+                            s["review_key"], s["event_id"], s["product_key"], s["parent_asin"], s["asin"],
+                            s["brand_normalized"], s["category_id"], s["raw_product_category"], s["product_title"],
+                            s["rating"], s["review_title_clean"], s["review_text_clean"], s["full_text_for_nlp"],
+                            s["content_hash"], s["has_text"], s["review_created_at"], s["fetched_at"],
+                            s["batch_id"], s["ingest_mode"],
+                        )
+                        for s in silver_rows
+                    ],
+                    page_size=500,
+                )
+
+            if filtered_rows:
+                execute_values(
+                    cur,
+                    """
+                    INSERT INTO de_lakehouse.silver_reviews_filtered (
+                        review_key, event_id, product_key, parent_asin, brand_normalized,
+                        raw_product_category, product_title, filter_reason, is_test, batch_id
+                    )
+                    VALUES %s
+                    ON CONFLICT (review_key) DO UPDATE SET
+                        filter_reason = EXCLUDED.filter_reason,
+                        processed_at = NOW()
+                    """,
+                    [
+                        (
+                            r["review_id"], r.get("event_id"),
+                            f"amazon:{r['parent_asin']}" if r.get("parent_asin") else None,
+                            r.get("parent_asin"), r.get("brand_normalized"),
+                            r.get("product_category"), None,
+                            "non_anker_or_out_of_scope",
+                            False, r.get("batch_id"),
+                        )
+                        for r in filtered_rows
+                    ],
+                    page_size=500,
+                )
+        return silver_rows
+
     try:
-        _write_pg(cleaned_buffer)
+        silver_rows = _write_pg(cleaned_buffer)
         conn.commit()
     except IntegrityError:
-        # Race hiếm khi cùng (user, text, date) rơi khác partition / consumer.
         conn.rollback()
         cleaned_buffer, extra_dropped = collapse_cross_listing_buffer(conn, cleaned_buffer)
         cross_dropped += extra_dropped
-        _write_pg(cleaned_buffer)
+        silver_rows = _write_pg(cleaned_buffer)
         conn.commit()
         cleaned_count = len(cleaned_buffer)
 
-    # Sau khi PG commit chắc chắn, đẩy sang Kafka cleaned & dlq
+    # Kafka: cleaned/dlq + silver_clean + absa.requests (AI chưa lưu vẫn giữ ở Silver clean)
     for rec in cleaned_buffer.values():
         out_producer.produce(
             topic=TOPIC_CLEANED,
@@ -495,6 +577,41 @@ def flush_batch_to_pg_and_kafka(
             topic=TOPIC_DLQ,
             key=key_str.encode("utf-8"),
             value=json.dumps(dlq_rec, ensure_ascii=False).encode("utf-8"),
+        )
+    for silver in silver_rows:
+        out_producer.produce(
+            topic=TOPIC_SILVER_CLEAN,
+            key=str(silver["review_key"]).encode("utf-8"),
+            value=json.dumps(
+                {"layer": "silver_clean", **silver}, ensure_ascii=False, default=str
+            ).encode("utf-8"),
+        )
+        absa_req = build_absa_request(silver)
+        if absa_req is not None:
+            req_topic = absa_request_topic_for_mode(str(silver.get("ingest_mode") or "backfill"))
+            out_producer.produce(
+                topic=req_topic,
+                key=str(absa_req["review_key"]).encode("utf-8"),
+                value=json.dumps(absa_req, ensure_ascii=False).encode("utf-8"),
+            )
+    for r in cleaned_buffer.values():
+        if r.get("is_test") or is_silver_clean_eligible(r):
+            continue
+        out_producer.produce(
+            topic=TOPIC_SILVER_FILTERED,
+            key=str(r["review_id"]).encode("utf-8"),
+            value=json.dumps(
+                {
+                    "layer": "silver_filtered",
+                    "review_key": r["review_id"],
+                    "event_id": r.get("event_id"),
+                    "parent_asin": r.get("parent_asin"),
+                    "brand_normalized": r.get("brand_normalized"),
+                    "filter_reason": "non_anker_or_out_of_scope",
+                    "batch_id": r.get("batch_id"),
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
         )
     out_producer.flush(15)
 

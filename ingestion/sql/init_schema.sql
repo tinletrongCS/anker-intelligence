@@ -170,7 +170,7 @@ FROM (
 ) ranked
 WHERE _dedupe_rn = 1;
 
--- 4. Bảng Audit Dead-Letter (song song với Kafka topic amazon.reviews.dlq)
+-- 4. Bảng Audit Dead-Letter (song song với Kafka topic pipeline.dlq.v1)
 CREATE TABLE IF NOT EXISTS ops_dead_letter_events (
     dlq_id           UUID PRIMARY KEY,
     event_id         UUID,

@@ -3,7 +3,7 @@
 Shared Configuration & Data Contract v1.0 Utilities
 ===================================================
 Cấu hình dùng chung cho toàn bộ pipeline Kafka KRaft + PostgreSQL:
-- Kafka bootstrap server & 3 topics chuẩn Data Contract v1.0
+- Kafka bootstrap server & topics khớp anker-intelligence (reviews.*.v1 / pipeline.dlq.v1)
 - PostgreSQL connection settings (đọc từ biến môi trường hoặc dùng mặc định Docker Compose)
 - Chuẩn hóa thương hiệu, nhận diện gian hàng chính hãng (is_official_store),
   chuẩn hóa 5 ngành hàng, làm sạch HTML, và sinh khóa tất định review_id (SHA-256).
@@ -32,9 +32,17 @@ load_dotenv()
 
 KAFKA_BOOTSTRAP_SERVERS: str = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
-TOPIC_RAW: str = os.getenv("KAFKA_TOPIC_RAW", "amazon.reviews.raw")
-TOPIC_CLEANED: str = os.getenv("KAFKA_TOPIC_CLEANED", "amazon.reviews.cleaned")
-TOPIC_DLQ: str = os.getenv("KAFKA_TOPIC_DLQ", "amazon.reviews.dlq")
+# Khớp naming anker-intelligence (R1 Kafka contract).
+TOPIC_RAW: str = os.getenv("KAFKA_TOPIC_RAW", "reviews.raw.v1")
+TOPIC_CLEANED: str = os.getenv("KAFKA_TOPIC_CLEANED", "reviews.cleaned.v1")
+TOPIC_DLQ: str = os.getenv("KAFKA_TOPIC_DLQ", "pipeline.dlq.v1")
+TOPIC_ABSA_REQUESTS_LIVE: str = os.getenv("KAFKA_TOPIC_ABSA_LIVE", "absa.requests.live.v1")
+TOPIC_ABSA_REQUESTS_BULK: str = os.getenv("KAFKA_TOPIC_ABSA_BULK", "absa.requests.bulk.v1")
+TOPIC_ABSA_RESULTS: str = os.getenv("KAFKA_TOPIC_ABSA_RESULTS", "absa.results.v1")
+TOPIC_SILVER_CLEAN: str = os.getenv("KAFKA_TOPIC_SILVER_CLEAN", "silver.anker.reviews.clean.v1")
+TOPIC_SILVER_FILTERED: str = os.getenv(
+    "KAFKA_TOPIC_SILVER_FILTERED", "silver.anker.reviews.filtered.v1"
+)
 
 PG_HOST: str = os.getenv("POSTGRES_HOST", "127.0.0.1")
 PG_PORT: int = int(os.getenv("POSTGRES_PORT", "5433"))
@@ -156,7 +164,15 @@ HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
 MULTI_SPACE_PATTERN = re.compile(r"[ \t\r\f\v]+")
 MULTI_NEWLINE_PATTERN = re.compile(r"\n{3,}")
 _EMPTY_TOKEN = re.compile(r"^(?:none|n/?a|null|nan)$", re.IGNORECASE)
-_STAR_TITLE = re.compile(r"^(?:one|two|three|four|five)\s+stars?$", re.IGNORECASE)
+# Lộ sao: chữ (Five Stars), số (5 stars), ký tự (* / ★ / ⭐), cho phép đuôi dấu câu & emoji.
+_STAR_TITLE = re.compile(
+    r"^(?:"
+    r"(?:one|two|three|four|five|[1-5])\s*stars?"
+    r"|[*\u2605\u2B50⭐★☆]{1,5}"
+    r")"
+    r"[\W\d\s\uFE0F👍👌🔥❤💯👏🙏]*$",
+    re.IGNORECASE | re.UNICODE,
+)
 _VIDEO_TAG = re.compile(r"\[\[VIDEOID:[^\]]*\]\]", re.IGNORECASE)
 _ASIN_TAG = re.compile(r"\[\[ASIN:[A-Z0-9]{10}(?:\s+([^\]]*))?\]\]", re.IGNORECASE)
 _URL = re.compile(r"(?:https?://|www\.)[^\s<>\"']+", re.IGNORECASE)
@@ -279,12 +295,14 @@ def compose_nlp_text(raw_title: Any, raw_text: Any) -> Tuple[str, str, str, bool
     Ghép text cho model mà không lộ số sao và không lặp title.
 
     Trả về (review_title_clean, review_text_clean, full_text_for_nlp, is_empty_text).
-    Title khớp `^(one|two|three|four|five) stars?$` bị bỏ. Title trùng / tiền tố `...`
+    Title lộ sao (chữ/số/ký tự ★*⭐ + đuôi dấu câu) bị bỏ. Title trùng / tiền tố `...`
     cũng không được ghép vào `full_text_for_nlp`.
     """
     title = sanitize_review_field(raw_title)
     text = sanitize_review_field(raw_text)
-    drop_title = bool(_STAR_TITLE.fullmatch(title)) or title_is_duplicate_or_prefix(title, text)
+    drop_title = bool(title and _STAR_TITLE.fullmatch(title)) or title_is_duplicate_or_prefix(
+        title, text
+    )
     title_kept = "" if drop_title else title
     if not text:
         full_text = title_kept
@@ -498,8 +516,97 @@ WHERE _dedupe_rn = 1;
 """
 
 
+LAKEHOUSE_DDL = """
+CREATE SCHEMA IF NOT EXISTS de_lakehouse;
+
+-- Silver #1: review đã clean (Anker + 5 ngành). AI chưa chạy vẫn nằm đây.
+CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_clean (
+    review_key           TEXT PRIMARY KEY,
+    event_id             TEXT,
+    product_key          TEXT NOT NULL,
+    parent_asin          TEXT NOT NULL,
+    asin                 TEXT,
+    brand_normalized     TEXT NOT NULL,
+    category_id          TEXT NOT NULL,
+    raw_product_category TEXT,
+    product_title        TEXT,
+    rating               INTEGER,
+    review_title_clean   TEXT,
+    review_text_clean    TEXT,
+    full_text_for_nlp    TEXT,
+    content_hash         TEXT NOT NULL,
+    has_text             BOOLEAN NOT NULL,
+    review_created_at    TIMESTAMPTZ,
+    fetched_at           TIMESTAMPTZ,
+    batch_id             TEXT,
+    ingest_mode          TEXT,
+    processed_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Silver #2: kết quả ABSA (R3 → R1 sink). Chưa có dòng = pending AI.
+CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_absa (
+    review_key           TEXT NOT NULL,
+    content_hash         TEXT NOT NULL,
+    prediction_set_id    TEXT NOT NULL,
+    status               TEXT NOT NULL,
+    error_message        TEXT,
+    predictions          JSONB NOT NULL DEFAULT '[]'::jsonb,
+    predicted_at         TIMESTAMPTZ NOT NULL,
+    event_id             TEXT,
+    stored_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (review_key, content_hash, prediction_set_id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_silver_absa_status
+    ON de_lakehouse.silver_reviews_absa (status);
+
+CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_filtered (
+    review_key           TEXT PRIMARY KEY,
+    event_id             TEXT,
+    product_key          TEXT,
+    parent_asin          TEXT,
+    brand_normalized     TEXT,
+    raw_product_category TEXT,
+    product_title        TEXT,
+    filter_reason        TEXT NOT NULL,
+    is_test              BOOLEAN,
+    batch_id             TEXT,
+    processed_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Gold đọc join: clean ⟕ absa (pending khi absa IS NULL).
+CREATE OR REPLACE VIEW de_lakehouse.vw_silver_reviews_for_gold AS
+SELECT
+    c.review_key,
+    c.content_hash,
+    c.product_key,
+    c.parent_asin,
+    c.category_id,
+    c.brand_normalized,
+    c.rating,
+    c.full_text_for_nlp,
+    c.has_text,
+    c.review_created_at,
+    c.fetched_at,
+    c.batch_id,
+    a.prediction_set_id,
+    a.status AS absa_status,
+    a.predictions,
+    a.predicted_at,
+    CASE
+        WHEN NOT c.has_text THEN 'no_text'
+        WHEN a.review_key IS NULL THEN 'pending'
+        ELSE a.status
+    END AS analysis_status
+FROM de_lakehouse.silver_reviews_clean c
+LEFT JOIN de_lakehouse.silver_reviews_absa a
+    ON a.review_key = c.review_key
+   AND a.content_hash = c.content_hash;
+"""
+
+
 def ensure_handoff_schema(conn: Any) -> None:
-    """Bổ sung cột category v2 + khóa dedupe xuyên listing, và tạo lại view bàn giao."""
+    """Bổ sung cột category v2 + khóa dedupe xuyên listing, view bàn giao, lakehouse silver."""
     with conn.cursor() as cur:
         cur.execute("ALTER TABLE dim_products ADD COLUMN IF NOT EXISTS category_id VARCHAR(32)")
         cur.execute("ALTER TABLE fact_cleaned_reviews ADD COLUMN IF NOT EXISTS category_id VARCHAR(32)")
@@ -514,7 +621,94 @@ def ensure_handoff_schema(conn: Any) -> None:
         drop_sql, create_sql = HANDOFF_VIEW_SQL.split("CREATE VIEW", 1)
         cur.execute(drop_sql)
         cur.execute("CREATE VIEW" + create_sql)
+        cur.execute(LAKEHOUSE_DDL)
     conn.commit()
+
+
+def nlp_text_for_hash(full_text: Any, text_clean: Any = "") -> str:
+    """Text dùng tính content_hash — khớp README R1/R2: full_text_for_nlp rồi fallback text_clean."""
+    primary = str(full_text or "").strip()
+    if primary:
+        return primary
+    return str(text_clean or "").strip()
+
+
+def compute_content_hash(full_text: Any, text_clean: Any = "") -> str:
+    """content_hash = md5(text) hex chữ thường UTF-8 (README anker-intelligence §9 R1)."""
+    payload = nlp_text_for_hash(full_text, text_clean).encode("utf-8")
+    return hashlib.md5(payload, usedforsecurity=False).hexdigest()
+
+
+def infer_ingest_mode(batch_id: Any) -> str:
+    bid = str(batch_id or "").lower()
+    if "replay" in bid or "live" in bid:
+        return "live"
+    return "backfill"
+
+
+def is_silver_clean_eligible(row: Dict[str, Any]) -> bool:
+    """Anker official + đúng 5 category_id taxonomy v2 + không phải test."""
+    if row.get("is_test"):
+        return False
+    if str(row.get("brand_normalized") or "") != "Anker":
+        return False
+    if not bool(row.get("is_official_store")):
+        return False
+    return str(row.get("category_id") or "") in V2_CATEGORY_IDS
+
+
+def build_silver_clean_record(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Payload Silver clean (PG + Kafka) khớp DE bronze_silver_kafka_pg."""
+    parent = str(row["parent_asin"])
+    full_text = row.get("full_text_for_nlp") or ""
+    text_clean = row.get("review_text_clean") or ""
+    has_text = not bool(row.get("is_empty_text")) and bool(str(text_clean).strip())
+    content_hash = compute_content_hash(full_text, text_clean)
+    ingest_mode = infer_ingest_mode(row.get("batch_id"))
+    return {
+        "review_key": row["review_id"],  # DE dùng review_id DI làm review_key
+        "event_id": row.get("event_id"),
+        "product_key": f"amazon:{parent}",
+        "parent_asin": parent,
+        "asin": row.get("asin"),
+        "brand_normalized": "Anker",
+        "category_id": row["category_id"],
+        "raw_product_category": row.get("product_category"),
+        "product_title": None,
+        "rating": row.get("rating"),
+        "review_title_clean": row.get("review_title_clean"),
+        "review_text_clean": text_clean,
+        "full_text_for_nlp": full_text,
+        "content_hash": content_hash,
+        "has_text": has_text,
+        "review_created_at": row.get("review_timestamp_utc"),
+        "fetched_at": row.get("cleaned_timestamp") or row.get("ingest_timestamp"),
+        "batch_id": row.get("batch_id"),
+        "ingest_mode": ingest_mode,
+    }
+
+
+def build_absa_request(silver_row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """absa_request_v1 — chỉ khi has_text. AI chưa lưu thì request nằm trên Kafka bulk/live."""
+    if not silver_row.get("has_text"):
+        return None
+    text = nlp_text_for_hash(silver_row.get("full_text_for_nlp"), silver_row.get("review_text_clean"))
+    if not text:
+        return None
+    return {
+        "schema_version": "absa_request_v1",
+        "review_key": silver_row["review_key"],
+        "content_hash": silver_row["content_hash"],
+        "category_id": silver_row["category_id"],
+        "text": text,
+        "prediction_set_id": None,
+        "event_id": silver_row.get("event_id"),
+        "ingest_mode": silver_row.get("ingest_mode") or "backfill",
+    }
+
+
+def absa_request_topic_for_mode(ingest_mode: str) -> str:
+    return TOPIC_ABSA_REQUESTS_LIVE if ingest_mode == "live" else TOPIC_ABSA_REQUESTS_BULK
 
 
 def parse_nullable_price(raw_price: Any) -> Optional[float]:

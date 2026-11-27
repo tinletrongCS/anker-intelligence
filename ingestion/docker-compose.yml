@@ -33,7 +33,7 @@ services:
       start_period: 15s
 
   # ===========================================================================
-  # 2. Kafka Topic Initializer (Tạo đúng 3 topics theo Data Contract v1.0)
+  # 2. Kafka Topic Initializer (khớp anker-intelligence R1 + DI cleaned)
   # ===========================================================================
   kafka-init:
     image: apache/kafka:3.8.0
@@ -44,21 +44,43 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
-        echo 'Creating Kafka topics according to Data Contract v1.0...'
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists \
-          --topic amazon.reviews.raw --partitions 6 --replication-factor 1 \
+        echo 'Creating Kafka topics (anker-intelligence + DI cleaned)...'
+        BS=kafka:29092
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic reviews.raw.v1 --partitions 6 --replication-factor 1 \
           --config retention.ms=604800000 --config compression.type=lz4
 
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists \
-          --topic amazon.reviews.cleaned --partitions 6 --replication-factor 1 \
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic reviews.cleaned.v1 --partitions 6 --replication-factor 1 \
           --config retention.ms=604800000 --config compression.type=lz4
 
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists \
-          --topic amazon.reviews.dlq --partitions 3 --replication-factor 1 \
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic pipeline.dlq.v1 --partitions 3 --replication-factor 1 \
           --config retention.ms=2592000000 --config compression.type=gzip
 
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic absa.requests.live.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic absa.requests.bulk.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic absa.results.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic silver.anker.reviews.clean.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic silver.anker.reviews.filtered.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
         echo 'Topics created successfully:'
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --list
     restart: "no"
 
   # ===========================================================================
@@ -73,7 +95,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      KAFKA_CLUSTERS_0_NAME: amazon-reviews-kraft
+      KAFKA_CLUSTERS_0_NAME: anker-intelligence-kraft
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
       DYNAMIC_CONFIG_ENABLED: "true"
 
