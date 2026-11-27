@@ -1,0 +1,12 @@
+# Stage 0: Hugging Face streaming & data utilities
+datasets>=2.19.0,<4.0.0
+huggingface-hub>=0.23.0
+fsspec>=2024.3.0
+
+# Progress bar & CLI UX
+tqdm>=4.66.0
+
+# Stage 2-6: Kafka KRaft & PostgreSQL Ingestion / Cleaning Pipeline
+confluent-kafka>=2.6.0
+psycopg2-binary>=2.9.10
+python-dotenv>=1.0.1
