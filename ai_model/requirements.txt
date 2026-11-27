@@ -1,5 +1,15 @@
-vllm
-nvitop
-# AI Core (src/) và scripts Python
+--extra-index-url https://download.pytorch.org/whl/cu129
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# Runtime serving (Qwen3.5-2B trên driver Windows 560.94 / CUDA minor-version compat 12.9)
+torch==2.13.0+cu129
+torchvision==0.28.0+cu129
+torchaudio==2.11.0+cu129
+torchcodec==0.17.0+cpu
+vllm @ https://wheels.vllm.ai/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm-0.32.0%2Bcu129-cp38-abi3-manylinux_2_28_x86_64.whl
+
+# AI Core (src/), scripts Python & AI Kafka Worker (pipeline/)
 pydantic>=2.9,<3
 httpx>=0.27,<1
+kafka-python>=2.0.2,<3
+nvitop

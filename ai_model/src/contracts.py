@@ -19,7 +19,10 @@ CONTRACT DELTA (chưa được R1/R4 duyệt, xem docstring từng field có ghi
 - ``error_message``, ``evidence_grounded`` trong result: có cột trong DB nhưng chưa có trong sheet.
 - ``prediction_set_id`` trong request là TÙY CHỌN; worker cấu hình version là nguồn duy nhất (xem core.py).
 """
+
 # src/contracts.py
+from __future__ import annotations
+
 from enum import StrEnum
 from typing import Annotated, Literal
 
