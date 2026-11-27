@@ -3,7 +3,7 @@
 Step 4: Multi-Mode Kafka KRaft Producer (`amazon.reviews.raw`)
 ==============================================================
 Đọc `data/raw/raw_reviews_sample.jsonl` và đẩy sự kiện vào Kafka topic
-`amazon.reviews.raw` (Partition Key = `parent_asin`) theo Data Contract v1.0.
+`reviews.raw.v1` (Partition Key = `parent_asin`) — khớp anker-intelligence R1.
 
 Hỗ trợ 4 chế độ vận hành (Phương án A + Kiểm thử):
   1) --mode backfill : Đẩy nhanh ~85% dữ liệu lịch sử (cũ hơn) làm Baseline.
