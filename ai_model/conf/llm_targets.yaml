@@ -1,0 +1,18 @@
+# Where the AI worker sends inference requests (pipeline/run_worker.py --llm-target <name>).
+# Prediction set, model, prompt, taxonomy and decoding always come from conf/runtime.toml: only the endpoint changes.
+# API keys are never stored here: api_key_env names the environment variable that holds the key.
+
+default: local
+
+targets:
+  local:
+    # vLLM on this machine (scripts/serve_vllm.sh, or --launch). Key optional (used if the env var is set).
+    base_url: http://127.0.0.1:8000
+    api_key_env: ABSA_LLM_API_KEY
+    api_key_required: false
+  server:
+    # Owner's GPU exposed through ngrok by `python -m scripts.share_llm` (zero-shot E0, key enforced).
+    # The free-plan ngrok domain is static; override with ABSA_LLM_BASE_URL if it changes.
+    base_url: https://embellish-mongoose-smooth.ngrok-free.dev
+    api_key_env: ABSA_LLM_API_KEY
+    api_key_required: true

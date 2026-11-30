@@ -12,4 +12,5 @@ vllm @ https://wheels.vllm.ai/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm-0.32
 pydantic>=2.9,<3
 httpx>=0.27,<1
 kafka-python>=2.0.2,<3
+pyyaml>=6,<7
 nvitop

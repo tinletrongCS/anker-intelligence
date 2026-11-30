@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from pipeline import run_worker as cli
 from pipeline.kafka_transport import (
     TOPIC_DLQ,
@@ -172,3 +174,61 @@ def test_run_worker_cli_kafka_mode_roundtrip_and_transient_exit_code(monkeypatch
     assert summary_fail["worker"]["stopped_on_transient"] is not None
     # Offset của rv_retry chưa bị commit
     assert broker.committed[("absa-worker", TOPIC_REQUESTS_LIVE, 0)] == 1
+
+
+# ---------------------------------------------------------------- --llm-target local | server
+
+
+def test_llm_target_default_is_local_and_key_optional():
+    env = cli.llm_target_env(None, environ={})
+    assert env["ABSA_LLM_TARGET"] == "local" and env["ABSA_LLM_BASE_URL"] == "http://127.0.0.1:8000"
+    assert "ABSA_LLM_API_KEY" not in env
+
+
+def test_llm_target_server_needs_key_and_uses_tunnel_url():
+    with pytest.raises(ValueError, match="cần API key"):
+        cli.llm_target_env("server", environ={})
+    env = cli.llm_target_env("server", environ={"ABSA_LLM_API_KEY": "k"})
+    assert env["ABSA_LLM_BASE_URL"].startswith("https://") and env["ABSA_LLM_API_KEY"] == "k"
+    # an explicit base URL (e.g. a new ngrok domain) wins over the file
+    env = cli.llm_target_env("server", environ={"ABSA_LLM_API_KEY": "k", "ABSA_LLM_BASE_URL": "https://new.example"})
+    assert env["ABSA_LLM_BASE_URL"] == "https://new.example"
+    with pytest.raises(ValueError, match="không có"):
+        cli.llm_target_env("cloud", environ={})
+
+
+def test_launch_is_refused_for_the_server_target():
+    env = cli.llm_target_env("server", environ={"ABSA_LLM_API_KEY": "k"})
+    with pytest.raises(ValueError, match="--launch"):
+        cli._make_llm_backend("vllm", launch=True, startup_timeout=1, log_dir=None, environ=env)
+
+
+class _Resp:
+    def __init__(self, status, models=()):
+        self.status_code = status
+        self._models = models
+
+    def json(self):
+        return {"data": [{"id": m} for m in self._models]}
+
+
+@pytest.mark.parametrize(
+    ("resp", "message"),
+    [(_Resp(401), "401"), (_Resp(503), "503"), (_Resp(200, ["other-model"]), "không serve")],
+)
+def test_preflight_stops_before_consuming(monkeypatch, resp, message):
+    seen = {}
+
+    def fake_get(url, headers, timeout):
+        seen.update(url=url, headers=headers)
+        return resp
+
+    monkeypatch.setattr(cli.httpx, "get", fake_get)
+    with pytest.raises(RuntimeError, match=message):
+        cli.preflight("https://x.example/", "qwen3.5-2b", "secret")
+    assert seen["url"] == "https://x.example/v1/models" and seen["headers"]["Authorization"] == "Bearer secret"
+
+
+def test_preflight_passes_when_key_and_model_match(monkeypatch):
+    monkeypatch.setattr(cli.httpx, "get", lambda url, headers, timeout: _Resp(200, ["qwen3.5-2b"]))
+    cli.preflight("http://127.0.0.1:8000", "qwen3.5-2b", None)

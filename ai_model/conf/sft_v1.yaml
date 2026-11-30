@@ -1,0 +1,51 @@
+# Config for AI-SFT-01 (English ABSA dataset, E0 baseline, teacher labels). Read by eval/sft_dataset.py,
+# eval/zero_shot.py, eval/teacher_label.py, eval/review_queue.py. Paths are relative to ai_model/.
+# Changing any value changes config.sha256 in split_manifest.json, so a rebuilt dataset is distinguishable.
+
+dataset:
+  version: absa_sft_v1
+  seed: 42
+  source_reviews: data/raw_mock_data/prod_cleaned_reviews.csv
+  source_products: data/raw_mock_data/dim_products.csv
+  output_dir: data/absa_sft_v1
+  source_label: amazon_historical    # every row is Amazon history, never Shopee live
+  brand: Anker
+  min_chars: 20                      # on review_text_clean
+  max_chars: 1500                    # = core.max_chars in runtime.toml, so the model never sees truncated text
+  min_ascii_letter_ratio: 0.9        # English check 1: share of letters that are ASCII (Latin script)
+  min_foreign_marker_hits: 2         # English check 2: excluded if >= this many foreign function words and more
+                                    # foreign than English markers (eval/sft_dataset.py FOREIGN_MARKERS)
+  # Product-level category corrections adjudicated from metadata (applied over DE category_id)
+  category_overrides: conf/category_overrides_sft_v1.csv
+  # DE category mapping copied from this revision (eval/sft_category_map.py)
+  de_category_map_source: "origin/data_engineer@1a84668:data_engineer/src/bronze_silver_kafka_pg.py:map_category"
+
+split:
+  test_per_category: 100
+  val_per_category: 100
+  train_total: 4000
+  min_eval_families: 4               # per category in each of val and test
+  eval_capacity_factor: 1.25         # eval families must hold >= factor x quota (capped) rows; 2.0 left phone_case train only 308 rows
+  max_family_share_eval: 0.4         # no family supplies more than this share of a category quota in val/test
+  train_enrich_max_share: 0.3        # train only: share of a category quota that may come from hint-cue rows
+  test_audit_per_category: 12        # 5 x 12 = 60 sealed-test audit rows, frozen at split time
+
+near_dup:
+  long_text_min_words: 8             # >= this many words: word 3-gram shingles; shorter: word set
+  jaccard_threshold: 0.7
+
+teacher:
+  provider: claude_code_subagent     # owner decision 2026-11-30: Haiku subagents in Claude Code, not the API
+  model: haiku                       # Agent tool model alias; the concrete model is reported, not pinned
+  prompt_revision: prompt_v1         # same SYSTEM_PROMPT and allowed-aspect block as the student
+  batch_size: 50
+  pilot_per_category: 30
+  max_attempts: 3                    # per review, across rejected / missing responses
+
+review_queue:
+  max_rows: 100
+  test_audit_rows: 60
+  train_uncertain_rows: 40
+  train_uncertain_per_category_max: 10
+  rare_aspect_threshold: 30          # teacher train occurrences below this count as rare
+  e0_candidate_pool: 200             # train rows sent to E0 for the disagreement signal

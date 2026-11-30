@@ -1,0 +1,75 @@
+{
+  "_note": "SYNTHETIC fixtures (viết tay, không phải dữ liệu thật). Chỉ có kỳ vọng cấu trúc (route), KHÔNG có nhãn ABSA đúng/sai. Shape = payload topic silver.anker.reviews.clean.v1 của DE (origin/data_engineer@1a84668, bronze_silver_kafka_pg.py), thêm content_hash ở một bản ghi để thử contract delta.",
+  "synthetic-ev-001": {
+    "purpose": "wired_charger, một aspect tích cực",
+    "route": "ai"
+  },
+  "synthetic-ev-002": {
+    "purpose": "power_bank, một aspect tiêu cực",
+    "route": "ai"
+  },
+  "synthetic-ev-003": {
+    "purpose": "cable, nhiều aspect trong một câu",
+    "route": "ai"
+  },
+  "synthetic-ev-004": {
+    "purpose": "power_bank, mixed trong cùng aspect",
+    "route": "ai"
+  },
+  "synthetic-ev-005": {
+    "purpose": "cable, nhắc aspect trung lập",
+    "route": "ai"
+  },
+  "synthetic-ev-006": {
+    "purpose": "khen chung chung, kỳ vọng predictions=[]",
+    "route": "ai"
+  },
+  "synthetic-ev-007": {
+    "purpose": "review tiếng Việt rất ngắn",
+    "route": "ai"
+  },
+  "synthetic-ev-008": {
+    "purpose": "review tiếng Việt dài, nhiều aspect",
+    "route": "ai"
+  },
+  "synthetic-ev-009": {
+    "purpose": "review tiếng Anh; title tự sinh 'Four Stars' không được gửi; có content_hash từ upstream (delta)",
+    "route": "ai"
+  },
+  "synthetic-ev-010": {
+    "purpose": "mơ hồ compatibility vs connector_fit",
+    "route": "ai"
+  },
+  "synthetic-ev-011": {
+    "purpose": "chỉ ấm, không được suy ra safety_hazard",
+    "route": "ai"
+  },
+  "synthetic-ev-012": {
+    "purpose": "claim an toàn (phồng pin, mùi khét) cần người xem lại",
+    "route": "ai"
+  },
+  "synthetic-ev-013-redelivery": {
+    "purpose": "giao lại trùng review 001 (cùng key, cùng hash)",
+    "route": "ai"
+  },
+  "synthetic-ev-014": {
+    "purpose": "revision 1 của review 014",
+    "route": "ai"
+  },
+  "synthetic-ev-014-edit": {
+    "purpose": "revision 2 (nội dung sửa, hash mới) của review 014",
+    "route": "ai"
+  },
+  "synthetic-ev-015": {
+    "purpose": "category không hỗ trợ (earphones, legacy v1)",
+    "route": "dlq"
+  },
+  "synthetic-ev-016": {
+    "purpose": "không có text, không gửi AI (not_applicable)",
+    "route": "skip"
+  },
+  "synthetic-ev-017": {
+    "purpose": "phone_case",
+    "route": "ai"
+  }
+}

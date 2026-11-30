@@ -1,7 +1,14 @@
 """CLI chạy AI Worker (Role 3): Kafka hoặc JSONL ``absa_request_v1`` -> ``AbsaCore`` -> kết quả / DLQ.
 
-Ví dụ chạy với Kafka thật + vLLM tự khởi động:
-    python -m pipeline.run_worker --mode kafka --backend vllm --launch --daemon
+Ví dụ chạy với Kafka thật + vLLM tự khởi động trên máy này (target local, mặc định):
+    python -m pipeline.run_worker --mode kafka --backend vllm --llm-target local --launch --daemon
+
+Ví dụ chạy với Kafka thật, inference trên GPU của owner qua ngrok (``python -m scripts.share_llm``):
+    ABSA_LLM_API_KEY=<key> python -m pipeline.run_worker --mode kafka --backend vllm --llm-target server --daemon
+
+Target lấy từ ``conf/llm_targets.yaml`` (chỉ đổi endpoint; model/prompt/taxonomy vẫn từ runtime.toml).
+``ABSA_LLM_BASE_URL`` nếu được đặt sẽ ghi đè base_url của target. Trước khi đọc message, worker gọi
+``/v1/models`` với key: sai key hoặc sai model thì dừng ngay, không ghi hàng loạt ``model_error``.
 
 Ví dụ chạy offline trên file JSONL ``absa_request_v1`` do DI xuất sẵn:
     python -m pipeline.run_worker --mode jsonl --backend fake-empty \
@@ -22,6 +29,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
+import yaml
+
 from src.core import AbsaCore
 from src.llm_client import ChatClient, Completion
 from src.settings import AI_ROOT, load_settings
@@ -39,6 +49,43 @@ from .kafka_transport import (
 )
 
 SERVE_SCRIPT = AI_ROOT / "scripts" / "serve_vllm.sh"
+LLM_TARGETS = AI_ROOT / "conf" / "llm_targets.yaml"
+
+
+def llm_target_env(
+    target: str | None, environ: dict[str, str] | None = None, path: Path = LLM_TARGETS
+) -> dict[str, str]:
+    """Environment for load_settings with the endpoint of the chosen target. Never reads a key from a file."""
+    env = dict(os.environ if environ is None else environ)
+    conf = yaml.safe_load(path.read_text(encoding="utf-8"))
+    name = target or conf["default"]
+    if name not in conf["targets"]:
+        raise ValueError(f"--llm-target {name!r} không có trong {path.name}: {sorted(conf['targets'])}")
+    t = conf["targets"][name]
+    env.setdefault("ABSA_LLM_BASE_URL", t["base_url"])
+    key_env = t.get("api_key_env")
+    if key_env and env.get(key_env):
+        env["ABSA_LLM_API_KEY"] = env[key_env]
+    elif t.get("api_key_required"):
+        raise ValueError(f"target {name!r} cần API key trong biến môi trường {key_env}")
+    env["ABSA_LLM_TARGET"] = name
+    return env
+
+
+def preflight(base_url: str, model: str, api_key: str | None, timeout_s: float = 20.0) -> None:
+    """Fail before consuming anything if the endpoint rejects the key or does not serve the configured model."""
+    headers = {"ngrok-skip-browser-warning": "1"} | ({"Authorization": f"Bearer {api_key}"} if api_key else {})
+    try:
+        resp = httpx.get(f"{base_url.rstrip('/')}/v1/models", headers=headers, timeout=timeout_s)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"không gọi được {base_url}/v1/models: {exc}") from exc
+    if resp.status_code == 401:
+        raise RuntimeError(f"{base_url} từ chối API key (401): kiểm tra ABSA_LLM_API_KEY")
+    if resp.status_code != 200:
+        raise RuntimeError(f"{base_url}/v1/models trả HTTP {resp.status_code}")
+    served = [m.get("id") for m in resp.json().get("data", [])]
+    if model not in served:
+        raise RuntimeError(f"{base_url} không serve model {model!r} (đang có {served})")
 
 
 class FakeEmptyBackend:
@@ -102,16 +149,21 @@ def _make_llm_backend(
     launch: bool,
     startup_timeout: float,
     log_dir: Path | None,
+    environ: dict[str, str] | None = None,
 ) -> tuple[Any, ChatClient | None, _VllmServer | None]:
     if backend_kind == "fake-empty":
         return FakeEmptyBackend(), None, None
 
-    settings = load_settings(environ=os.environ)
+    env = dict(os.environ if environ is None else environ)
+    settings = load_settings(environ=env)
     client = ChatClient(settings.llm)
     server: _VllmServer | None = None
+    if launch and env.get("ABSA_LLM_TARGET", "local") != "local":
+        client.close()
+        raise ValueError("--launch chỉ dùng với --llm-target local (server do owner chạy scripts.share_llm)")
     if launch:
         log_path = (log_dir / "vllm_server.log") if log_dir else Path(tempfile.gettempdir()) / "absa_vllm_server.log"
-        server = _VllmServer(log_path)
+        server = _VllmServer(log_path, env)
         server.start()
         ready, elapsed = server.wait_ready(client.health, startup_timeout)
         if not ready:
@@ -121,6 +173,13 @@ def _make_llm_backend(
     elif not client.health():
         client.close()
         raise RuntimeError(f"Không kết nối được tới vLLM tại {settings.llm.base_url}/health")
+    try:
+        preflight(settings.llm.base_url, settings.llm.model, settings.llm.api_key)
+    except RuntimeError:
+        client.close()
+        if server is not None:
+            server.stop()
+        raise
     return client, client, server
 
 
@@ -130,6 +189,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", choices=["kafka", "jsonl"], default="kafka")
     parser.add_argument("--backend", choices=["vllm", "fake-empty"], default="vllm")
     parser.add_argument("--launch", action="store_true", help="Tự khởi động scripts/serve_vllm.sh và tắt khi xong")
+    parser.add_argument(
+        "--llm-target", default=None, help="local | server (conf/llm_targets.yaml); mặc định theo file (local)"
+    )
     parser.add_argument("--startup-timeout", type=float, default=900.0)
 
     parser.add_argument("--kafka-bootstrap", default=default_kafka)
@@ -150,7 +212,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    settings = load_settings(environ=os.environ)
+    env = llm_target_env(args.llm_target) if args.backend == "vllm" else dict(os.environ)
+    settings = load_settings(environ=env)
     ps_id = settings.prediction_set.prediction_set_id
     out_dir = Path(args.out_dir) if args.out_dir else None
 
@@ -165,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             launch=args.launch,
             startup_timeout=args.startup_timeout,
             log_dir=out_dir,
+            environ=env,
         )
         core = AbsaCore(settings.taxonomy, backend, settings.core)
 
@@ -191,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
         summary = {
             "mode": args.mode,
             "backend": args.backend,
+            "llm_target": env.get("ABSA_LLM_TARGET"),
+            "llm_base_url": settings.llm.base_url if args.backend == "vllm" else None,
             "prediction_set_id": ps_id,
             "worker": stats.as_dict(),
         }
