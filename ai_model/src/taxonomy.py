@@ -4,7 +4,10 @@ ID aspect phải trùng dim_aspect.aspect_id và aspect_applicability trong DB (
 File giống hệt docs/taxonomy_v2.json mà backend đọc (backend/core/taxonomy.py).
 Module này chỉ đọc file, không ghi DB.
 """
+
 # src/taxonomy.py
+from __future__ import annotations
+
 import json
 from dataclasses import dataclass
 from pathlib import Path

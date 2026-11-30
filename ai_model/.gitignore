@@ -3,4 +3,7 @@ weights/
 datasets/
 .ruff_cache/
 externals/
-eval/
+# eval/: source code and fixtures are tracked; generated runs and data are not
+eval/runs/
+eval/data/
+outputs/
