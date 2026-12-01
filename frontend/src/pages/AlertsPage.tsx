@@ -10,7 +10,7 @@ import { DataTable } from '../components/DataTable';
 import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
 import { Truncate } from '../components/Truncate';
-import { alertStatus, day, number, percent } from '../lib/format.mjs';
+import { alertStatus, day, number, percent, windowLabel } from '../lib/format.mjs';
 import { useLabels } from '../lib/labels';
 import { alertHeatColor } from '../lib/scale.mjs';
 import { useSearchState } from '../lib/useSearchState';
@@ -22,7 +22,7 @@ export function AlertsPage() {
   useBreadcrumbs([{ label: 'Bộ sưu tập' }, { label: 'Cảnh báo phàn nàn' }]);
   const labels = useLabels();
   const navigate = useNavigate();
-  const [filters, setFilters] = useSearchState({ category_id: '', status: '' });
+  const [filters, setFilters] = useSearchState({ category_id: '', status: '', window: '' });
   // Đủ mọi trang: cảnh báo theo sản phẩm có thể nhiều hơn 100 mục
   const alerts = useAllPages<Alert>('/alerts', { category_id: filters.category_id });
   const products = useAllPages<Product>('/products', { category_id: filters.category_id });
@@ -31,7 +31,7 @@ export function AlertsPage() {
     [products.data],
   );
 
-  const all = alerts.data?.items ?? [];
+  const all = (alerts.data?.items ?? []).filter((a) => !filters.window || a.window_type === filters.window);
   const rows = useMemo(
     () => (filters.status ? all.filter((a) => a.status === filters.status) : all),
     [all, filters.status],
@@ -59,7 +59,10 @@ export function AlertsPage() {
           options={STATUSES.map((value) => ({ value, label: alertStatus(value) }))}
           onChange={(value) => setFilters({ status: value })}
         />
-        {(filters.category_id || filters.status) && !alerts.loading && alerts.data && (
+        <FilterWidget label="Kỳ" value={filters.window}
+          options={['week', '28d'].map((value) => ({ value, label: windowLabel(value) }))}
+          onChange={(value) => setFilters({ window: value })} />
+        {(filters.category_id || filters.status || filters.window) && !alerts.loading && alerts.data && (
           <FilterResultCount count={rows.length} unit="cảnh báo" />
         )}
       </div>
@@ -78,7 +81,7 @@ export function AlertsPage() {
           title="Danh sách"
           state={alerts}
           isEmpty={() => rows.length === 0}
-          emptyText="Chưa có vấn đề nào đủ dữ liệu để theo dõi"
+          emptyText="Chưa có mục theo dõi trong bản Gold này phù hợp với bộ lọc"
           showFreshness
         >
           {() => (

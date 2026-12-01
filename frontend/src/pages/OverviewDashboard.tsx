@@ -13,14 +13,14 @@ import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
 import { Icon } from '../components/Icon';
 import { DemoBanner, PageHeader, Tabs, usePageTitle } from '../components/Page';
 import { ErrorState } from '../components/States';
-import { number, percent, shortDate, windowLabel } from '../lib/format.mjs';
+import { date, day, number, percent, windowLabel } from '../lib/format.mjs';
 import { categoryColor, useLabels } from '../lib/labels';
 import { alertHeatColor, heatColor } from '../lib/scale.mjs';
 import { uniqueSorted, useSearchState } from '../lib/useSearchState';
 
 type Tab = 'tong-quan' | 'khia-canh' | 'xu-huong';
 
-const DEFAULTS = { tab: 'tong-quan', category_id: '', window: 'week' };
+const DEFAULTS = { tab: 'tong-quan', category_id: '', window: 'week', year: '' };
 
 const reviewsLink = (params: Record<string, string | undefined>) => {
   const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]);
@@ -47,6 +47,9 @@ export function OverviewDashboard() {
     category_id: category,
     window: filters.window,
   });
+  const year = tab === 'xu-huong' ? filters.year : '';
+  const trendReviews = useMemo(() => filterYear(reviewTrend.data, year), [reviewTrend.data, year]);
+  const trendAspects = useMemo(() => filterYear(aspectTrend.data, year), [aspectTrend.data, year]);
 
   const reloadAll = () => {
     clearApiCache();
@@ -86,11 +89,11 @@ export function OverviewDashboard() {
           label="Nhóm sản phẩm"
           value={category}
           options={categoryOptions}
-          onChange={(value) => setFilters({ category_id: value })}
+          onChange={(value) => setFilters({ category_id: value, year: '' })}
         />
         {tab !== 'khia-canh' && (
           <FilterWidget
-            label="Kỳ"
+            label={tab === 'tong-quan' ? 'Kỳ biểu đồ và cảnh báo' : 'Kỳ biểu đồ'}
             icon="calendar"
             clearable={false}
             value={filters.window}
@@ -98,16 +101,28 @@ export function OverviewDashboard() {
               { value: 'week', label: windowLabel('week') },
               { value: '28d', label: windowLabel('28d') },
             ]}
-            onChange={(value) => setFilters({ window: value })}
+            onChange={(value) => setFilters({ window: value, year: '' })}
+          />
+        )}
+        {tab === 'xu-huong' && (
+          <FilterWidget
+            label="Năm bắt đầu kỳ"
+            value={year}
+            options={uniqueSorted((reviewTrend.data?.items ?? []).map((r) => r.window_start.slice(0, 4)))
+              .reverse().map((value) => ({ value, label: value }))}
+            onChange={(value) => setFilters({ year: value })}
           />
         )}
         {category && overview.data && !overview.loading && (
           <FilterResultCount count={overview.data.review_count} unit="đánh giá trong Gold" />
         )}
-        {tab !== 'khia-canh' && filters.window !== DEFAULTS.window && (
+        {tab !== 'khia-canh' && (filters.window !== DEFAULTS.window || year) && (
           tab === 'tong-quan'
             ? reviewTrend.data && !reviewTrend.loading && <FilterResultCount count={reviewTrend.data.items.length} unit="kỳ có số liệu đánh giá" />
-            : aspectTrend.data && !aspectTrend.loading && <FilterResultCount count={new Set(aspectTrend.data.items.map((item) => item.window_start)).size} unit="kỳ có số liệu khía cạnh" />
+            : trendReviews && !reviewTrend.loading && <FilterResultCount count={trendReviews.items.length} unit="kỳ có số liệu đánh giá" />
+        )}
+        {overview.meta?.data_as_of && !overview.loading && (
+          <span className="muted">Gold cập nhật đến {date(overview.meta.data_as_of)} (giờ Việt Nam)</span>
         )}
       </div>
 
@@ -116,6 +131,7 @@ export function OverviewDashboard() {
           overview={overview}
           reviewTrend={reviewTrend}
           alerts={alerts}
+          windowType={filters.window}
           category={category}
           onComplaintClick={(aspectId) =>
             navigate(reviewsLink({ aspect_id: aspectId, sentiment: 'negative', category_id: category }))
@@ -123,9 +139,16 @@ export function OverviewDashboard() {
         />
       )}
       {tab === 'khia-canh' && <AspectTab matrix={matrix} category={category} />}
-      {tab === 'xu-huong' && <TrendTab aspectTrend={aspectTrend} reviewTrend={reviewTrend} />}
+      {tab === 'xu-huong' && (
+        <TrendTab aspectTrend={{ ...aspectTrend, data: trendAspects }} reviewTrend={{ ...reviewTrend, data: trendReviews }} />
+      )}
     </div>
   );
+}
+
+function filterYear<T extends { items: { window_start: string }[] }>(data: T | null, year: string): T | null {
+  if (!data || !year) return data;
+  return { ...data, items: data.items.filter((row) => row.window_start.slice(0, 4) === year) };
 }
 
 function OverviewTab({
@@ -133,17 +156,27 @@ function OverviewTab({
   reviewTrend,
   alerts,
   category,
+  windowType,
   onComplaintClick,
 }: {
   overview: ReturnType<typeof useApi<Overview>>;
   reviewTrend: ReturnType<typeof useApi<ReviewTrend>>;
   alerts: ReturnType<typeof useAllPages<Alert>>;
   category: string;
+  windowType: string;
   onComplaintClick: (aspectId: string) => void;
 }) {
   const labels = useLabels();
   const data = overview.data;
   const complaints = data?.top_complaints ?? [];
+  const live = useApi<{ total_count: number }>(
+    data && !overview.loading && !complaints.length ? '/reviews' : null,
+    { sentiment: 'negative', category_id: category, limit: 1 },
+  );
+  const periodAlerts = (alerts.data?.items ?? []).filter((a) => a.window_type === windowType);
+  const alertParams = new URLSearchParams({ window: windowType });
+  if (category) alertParams.set('category_id', category);
+  const alertsLink = `/alerts?${alertParams}`;
   const handleRowClick = useCallback(
     (event: ChartClick) => {
       const item = complaints[event.dataIndex ?? -1];
@@ -156,7 +189,7 @@ function OverviewTab({
     () =>
       statusComboChart(
         (reviewTrend.data?.items ?? []).map((item) => ({
-          label: shortDate(item.window_start),
+          label: day(item.window_start),
           predicted: item.predicted_count,
           pending: item.pending_count,
           error: item.error_count,
@@ -188,12 +221,12 @@ function OverviewTab({
       <ScalarCard
         title="Đã phân tích AI"
         value={number(data?.predicted_count)}
-        caption="Có nhãn khía cạnh hợp lệ"
+        caption="AI trả kết quả hợp lệ"
         loading={overview.loading}
       />
       <ScalarCard
         title="Độ phủ AI"
-        value={percent(data?.predicted_coverage)}
+        value={percent(data?.predicted_coverage, 2)}
         caption={`Trên đánh giá có nội dung · N=${number(data?.text_review_count)}`}
         loading={overview.loading}
       />
@@ -244,12 +277,10 @@ function OverviewTab({
       <Card
         className="span-6"
         title="Khía cạnh bị chê nhiều nhất"
-        description="Số đánh giá chê; bấm vào thanh để xem đánh giá"
+        description="Toàn thời gian · Bấm vào thanh để đọc đánh giá chê."
         to={reviewsLink({ sentiment: 'negative', category_id: category })}
         state={overview}
-        isEmpty={(d) => d.top_complaints.length === 0}
-        emptyText="Chưa có lượt chê nào"
-        table={(d) => (
+        table={complaints.length ? (d) => (
           <DataTable
             rows={d.top_complaints}
             rowKey={(r) => r.aspect_id}
@@ -259,9 +290,16 @@ function OverviewTab({
               { key: 'm', header: 'Lượt nhắc', numeric: true, sortValue: (r) => r.mention_count, render: (r) => number(r.mention_count) },
             ]}
           />
-        )}
+        ) : undefined}
       >
-        {(d) => (
+        {(d) => d.top_complaints.length === 0 ? (
+          <div className="state">
+            <strong>{d.predicted_count ? 'Gold chưa ghi nhận lượt chê trong phạm vi này' : 'Bản Gold này chưa có kết quả AI trong phạm vi đã chọn'}</strong>
+            <Link to={reviewsLink({ sentiment: 'negative', category_id: category })}>
+              {live.data && !live.loading ? `Xem ${number(live.data.total_count)} đánh giá có nhãn chê hiện tại` : 'Xem đánh giá có nhãn chê hiện tại'}
+            </Link>
+          </div>
+        ) : (
           <EChart
             height={260}
             label="Biểu đồ thanh ngang các khía cạnh bị chê nhiều nhất"
@@ -270,7 +308,7 @@ function OverviewTab({
               d.top_complaints.map((c) => ({
                 label: labels.aspect(c.aspect_id),
                 value: c.negative_count,
-                detail: `Được nhắc tới ${number(c.mention_count)} lần`,
+                endLabel: `${number(c.negative_count)} chê / ${number(c.mention_count)} lượt nhắc`,
               })),
               'Lượt chê',
             )}
@@ -281,19 +319,19 @@ function OverviewTab({
       <Card
         className="span-6"
         title="Cần theo dõi"
-        description="Chỉ gắn “Tăng đáng chú ý” khi đủ số mẫu"
-        to="/alerts"
+        description={`${windowLabel(windowType)} · Bấm một mục để đọc đánh giá chê của khía cạnh này qua các kỳ.`}
+        to={alertsLink}
         state={alerts}
-        isEmpty={(d) => d.items.length === 0}
-        emptyText="Chưa có vấn đề nào đủ dữ liệu để theo dõi"
+        isEmpty={() => periodAlerts.length === 0}
+        emptyText="Chưa có mục theo dõi trong bản Gold này cho kỳ đã chọn"
       >
-        {(d) => <AlertTable items={d.items.slice(0, 6)} total={d.items.length} />}
+        {() => <AlertTable items={periodAlerts.slice(0, 6)} total={periodAlerts.length} alertsLink={alertsLink} />}
       </Card>
     </div>
   );
 }
 
-function AlertTable({ items, total }: { items: Alert[]; total: number }) {
+function AlertTable({ items, total, alertsLink }: { items: Alert[]; total: number; alertsLink: string }) {
   const labels = useLabels();
   const navigate = useNavigate();
   return (
@@ -301,10 +339,11 @@ function AlertTable({ items, total }: { items: Alert[]; total: number }) {
       rows={items}
       rowKey={(r) => String(r.alert_id)}
       onRowClick={(r) =>
-        navigate(reviewsLink({ category_id: r.category_id, aspect_id: r.aspect_id, sentiment: 'negative' }))
+        navigate(reviewsLink({ category_id: r.category_id, product_uid: r.product_uid ?? undefined, aspect_id: r.aspect_id, sentiment: 'negative' }))
       }
-      footer={total > items.length ? <Link to="/alerts">Xem tất cả {total} mục</Link> : undefined}
+      footer={total > items.length ? <Link to={alertsLink}>Xem tất cả {total} mục</Link> : undefined}
       columns={[
+        { key: 'w', header: 'Kỳ bắt đầu', nowrap: true, render: (r) => day(r.window_start) },
         {
           key: 'a',
           header: 'Khía cạnh',
@@ -339,26 +378,25 @@ function AlertTable({ items, total }: { items: Alert[]; total: number }) {
 function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ items: MatrixItem[] }>>; category: string }) {
   const labels = useLabels();
   const items = matrix.data?.items ?? [];
-  const aspects = uniqueSorted(items.map((i) => i.aspect_id)).sort((a, b) =>
+  const aspects = uniqueSorted([...labels.aspectsFor(category).map((a) => a.aspect_id), ...items.map((i) => i.aspect_id)]).sort((a, b) =>
     labels.aspect(a).localeCompare(labels.aspect(b), 'vi'),
   );
-  const categories = uniqueSorted(items.map((i) => i.category_id));
+  const categories = category ? [category] : uniqueSorted([...labels.categories.map((c) => c.category_id), ...items.map((i) => i.category_id)]);
   const cell = (c: string, a: string) => items.find((i) => i.category_id === c && i.aspect_id === a);
 
-  const stackedOption = useMemo(
-    () =>
-      barChart(
-        aspects.map((a) => labels.aspect(a)),
+  const stackedOption = useMemo(() => {
+      const complained = aspects.filter((a) => items.some((i) => i.aspect_id === a && i.negative_count > 0));
+      return barChart(
+        complained.map((a) => labels.aspect(a)),
         categories.map((c) => ({
           name: labels.category(c),
-          data: aspects.map((a) => cell(c, a)?.negative_count ?? null),
+          data: complained.map((a) => cell(c, a)?.negative_count ?? null),
           // Cùng màu với nhãn nhóm ở mọi trang
           color: categoryColor(c),
         })),
         { stacked: true },
-      ),
-    [matrix.data, labels],
-  );
+      );
+  }, [matrix.data, labels, category]);
 
   return (
     <div className="dash-grid">
@@ -366,7 +404,7 @@ function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ it
         title="Tỷ lệ chê theo nhóm sản phẩm và khía cạnh"
         description="Tỷ lệ chê = số đánh giá chê / số đánh giá nhắc tới khía cạnh. Màu đỏ đậm hơn là tỷ lệ cao hơn; bấm ô để xem đánh giá."
         state={matrix}
-        isEmpty={(d) => d.items.length === 0}
+        isEmpty={() => aspects.length === 0}
         showFreshness
       >
         {() => (
@@ -391,9 +429,10 @@ function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ it
                     {aspects.map((a) => {
                       const item = cell(c, a);
                       if (!item) {
+                        const applicable = labels.aspectsFor(c).some((aspect) => aspect.aspect_id === a);
                         return (
-                          <td key={a} className="num muted" title="Khía cạnh không áp dụng cho nhóm này">
-                            —
+                          <td key={a} className="num muted">
+                            {applicable ? 'Chưa có lượt nhắc' : labels.aspects.length ? 'Không áp dụng' : 'Chưa rõ'}
                           </td>
                         );
                       }
@@ -406,7 +445,7 @@ function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ it
                             title={`${number(item.negative_count)} lượt chê / ${number(item.mention_count)} lượt nhắc`}
                           >
                             {percent(item.negative_rate)}
-                            <small>N={item.mention_count}</small>
+                            <small>{number(item.negative_count)} chê / {number(item.mention_count)} lượt nhắc</small>
                           </Link>
                         </td>
                       );
@@ -424,7 +463,7 @@ function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ it
         description={category ? `Nhóm ${labels.category(category)}` : 'Chồng theo nhóm sản phẩm'}
         state={matrix}
         isEmpty={(d) => d.items.every((i) => i.negative_count === 0)}
-        emptyText="Chưa có lượt chê nào"
+        emptyText="Gold chưa ghi nhận lượt chê cho nhóm đã chọn"
       >
         {() => <EChart option={stackedOption} height={320} label="Biểu đồ cột chồng số lượt chê theo khía cạnh và nhóm sản phẩm" />}
       </Card>
@@ -441,8 +480,8 @@ function TrendTab({
 }) {
   const labels = useLabels();
   const items = aspectTrend.data?.items ?? [];
-  const windows = uniqueSorted(items.map((i) => i.window_start));
-  const windowLabels = windows.map(shortDate);
+  const windows = uniqueSorted([...items.map((i) => i.window_start), ...(reviewTrend.data?.items ?? []).map((i) => i.window_start)]);
+  const windowLabels = windows.map(day);
   const mentioned = uniqueSorted(items.filter((i) => i.mention_count > 0).map((i) => i.aspect_id));
   const complained = uniqueSorted(items.filter((i) => i.negative_count > 0).map((i) => i.aspect_id));
   const find = (a: string, w: string) => items.find((i) => i.aspect_id === a && i.window_start === w);
@@ -460,7 +499,7 @@ function TrendTab({
         })),
         { percentAxis: true },
       ),
-    [aspectTrend.data, labels],
+    [aspectTrend.data, reviewTrend.data, labels],
   );
 
   const negativeOption = useMemo(
@@ -470,13 +509,13 @@ function TrendTab({
         complained.map((a) => ({ name: labels.aspect(a), data: windows.map((w) => find(a, w)?.negative_count ?? null) })),
         { stacked: true, horizontalLabels: true },
       ),
-    [aspectTrend.data, labels],
+    [aspectTrend.data, reviewTrend.data, labels],
   );
 
   const volumeOption = useMemo(() => {
     const trend = reviewTrend.data?.items ?? [];
     return barChart(
-      trend.map((i) => shortDate(i.window_start)),
+      trend.map((i) => day(i.window_start)),
       [
         { name: 'Tổng đánh giá', data: trend.map((i) => i.review_count), color: COLORS.brand },
         { name: 'Có nội dung', data: trend.map((i) => i.text_review_count), color: COLORS.accents[6] },
@@ -489,9 +528,10 @@ function TrendTab({
     <div className="dash-grid">
       <Card
         title="Tỷ lệ chê theo kỳ"
-        description="Mỗi đường là một khía cạnh. Điểm trống là kỳ không có đánh giá nhắc tới khía cạnh đó."
+        description="Kỳ tính theo ngày khách đăng đánh giá. Điểm trống là kỳ chưa ghi nhận lượt nhắc."
         state={aspectTrend}
-        isEmpty={(d) => d.items.length === 0}
+        isEmpty={() => mentioned.length === 0}
+        emptyText="Gold chưa ghi nhận lượt nhắc trong khoảng đã chọn"
         showFreshness
         table={(d) => (
           <DataTable
