@@ -78,6 +78,36 @@ def test_aspect_filter_returns_matching_evidence(client):
         assert prediction["evidence_grounded"] and prediction["evidence_text"] in item["text"]
 
 
+def test_filtered_review_total_across_pages(client):
+    url = f"{API}/reviews"
+    params = {"aspect_id": "thermal_behavior", "sentiment": "negative", "limit": 2}
+    first = client.get(url, params=params).json()["data"]
+    second = client.get(url, params={**params, "cursor": first["next_cursor"]}).json()["data"]
+    assert len(first["items"]) == len(second["items"]) == 2
+    assert first["total_count"] == second["total_count"] == 5
+    assert client.get(url, params={**params, "status": "pending"}).json()["data"]["total_count"] == 0
+
+
+def test_taxonomy_activity_matches_review_drilldown_without_gold(client, db):
+    db.query(MartAspectWindow).delete()
+    db.query(MartReviewWindow).delete()
+    db.commit()
+    activity = client.get(f"{API}/taxonomy/activity").json()["data"]
+    assert activity["mentions"] and activity["categories"]
+    for row in activity["mentions"]:
+        filters = {"category_id": row["category_id"], "aspect_id": row["aspect_id"]}
+        matches = fetch_all(client, f"{API}/reviews", **filters)
+        assert row["mention_count"] == len(matches)
+        assert row["negative_count"] == sum(
+            any(p["aspect_id"] == row["aspect_id"] and p["sentiment"] == "negative" for p in review["predictions"])
+            for review in matches
+        )
+    for row in activity["categories"]:
+        reviews = fetch_all(client, f"{API}/reviews", category_id=row["category_id"])
+        assert row["review_count"] == len(reviews)
+        assert row["pending_count"] == sum(r["absa_status"] == "pending" for r in reviews)
+
+
 def test_review_not_found_uses_contract_error_format(client):
     res = client.get(f"{API}/reviews/does-not-exist")
     assert res.status_code == 404

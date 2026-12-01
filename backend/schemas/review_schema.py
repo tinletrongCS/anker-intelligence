@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 
-from schemas.base_schema import ICTDateTime, ORMModel
+from schemas.base_schema import ICTDateTime, ORMModel, Page
 from schemas.enums import AbsaStatus, Sentiment
 
 
@@ -21,6 +21,10 @@ class ReviewItem(BaseModel):
     absa_status: AbsaStatus
     # Rỗng khi absa_status khác ok. Aspect không có trong list = không được nhắc tới
     predictions: list[PredictionItem]
+
+
+class ReviewPage(Page[ReviewItem]):
+    total_count: int
 
 
 class ReviewDetail(ReviewItem):

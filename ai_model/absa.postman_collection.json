@@ -1,0 +1,87 @@
+{
+  "info": {
+    "name": "Anker · Thử model ABSA",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{api_key}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://embellish-mongoose-smooth.ngrok-free.dev"
+    },
+    {
+      "key": "model",
+      "value": "qwen3.5-2b"
+    },
+    {
+      "key": "api_key",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Kiểm tra server",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "ngrok-skip-browser-warning",
+            "value": "1"
+          }
+        ],
+        "url": "{{base_url}}/health",
+        "auth": {
+          "type": "noauth"
+        }
+      }
+    },
+    {
+      "name": "2. Danh sách model",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "ngrok-skip-browser-warning",
+            "value": "1"
+          }
+        ],
+        "url": "{{base_url}}/v1/models"
+      }
+    },
+    {
+      "name": "3. Hỏi model",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "ngrok-skip-browser-warning",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/v1/chat/completions",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model\": \"{{model}}\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"Cáp sạc nhanh nhưng đầu cắm lỏng. Hãy chỉ ra từng khía cạnh và cảm xúc tương ứng.\"\n    }\n  ],\n  \"max_tokens\": 256,\n  \"temperature\": 0,\n  \"chat_template_kwargs\": {\n    \"enable_thinking\": false\n  }\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

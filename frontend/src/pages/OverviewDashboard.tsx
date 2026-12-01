@@ -9,7 +9,7 @@ import { useBreadcrumbs } from '../components/AppShell';
 import { AlertBadge, CategoryTag } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
-import { FilterWidget } from '../components/FilterWidget';
+import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
 import { Icon } from '../components/Icon';
 import { DemoBanner, PageHeader, Tabs, usePageTitle } from '../components/Page';
 import { ErrorState } from '../components/States';
@@ -100,6 +100,14 @@ export function OverviewDashboard() {
             ]}
             onChange={(value) => setFilters({ window: value })}
           />
+        )}
+        {category && overview.data && !overview.loading && (
+          <FilterResultCount count={overview.data.review_count} unit="đánh giá trong Gold" />
+        )}
+        {tab !== 'khia-canh' && filters.window !== DEFAULTS.window && (
+          tab === 'tong-quan'
+            ? reviewTrend.data && !reviewTrend.loading && <FilterResultCount count={reviewTrend.data.items.length} unit="kỳ có số liệu đánh giá" />
+            : aspectTrend.data && !aspectTrend.loading && <FilterResultCount count={new Set(aspectTrend.data.items.map((item) => item.window_start)).size} unit="kỳ có số liệu khía cạnh" />
         )}
       </div>
 

@@ -67,7 +67,7 @@ def list_reviews(
     flt: ReviewFilter,
     after_review_id: int | None,
     limit: int,
-) -> list[Row]:
+) -> tuple[list[Row], int]:
     status_expr = _absa_status()
     stmt = _current_reviews(prediction_set_id, status_expr)
 
@@ -84,12 +84,34 @@ def list_reviews(
             conditions.append(AbsaAspect.aspect_id == flt.aspect_id)
         if flt.sentiment:
             conditions.append(AbsaAspect.sentiment == flt.sentiment)
-        stmt = stmt.where(AbsaPrediction.status == "ok", select(AbsaAspect.prediction_id).where(*conditions).exists())
+        stmt = stmt.where(status_expr == "ok", select(AbsaAspect.prediction_id).where(*conditions).exists())
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     if after_review_id:
         stmt = stmt.where(Review.review_id < after_review_id)
 
     stmt = stmt.order_by(Review.review_id.desc()).limit(limit)
-    return list(db.execute(stmt).all())
+    return list(db.execute(stmt).all()), total
+
+
+def taxonomy_activity(db: Session, prediction_set_id: str | None):
+    current = _current_reviews(prediction_set_id, _absa_status()).subquery()
+    categories = select(
+        current.c.category_id,
+        func.count().label("review_count"),
+        func.count().filter(current.c.absa_status == "pending").label("pending_count"),
+    ).group_by(current.c.category_id)
+    mentions = (
+        select(
+            current.c.category_id,
+            AbsaAspect.aspect_id,
+            func.count().label("mention_count"),
+            func.count().filter(AbsaAspect.sentiment == "negative").label("negative_count"),
+        )
+        .join_from(current, AbsaAspect, AbsaAspect.prediction_id == current.c.prediction_id)
+        .where(current.c.absa_status == "ok")
+        .group_by(current.c.category_id, AbsaAspect.aspect_id)
+    )
+    return db.execute(categories).mappings().all(), db.execute(mentions).mappings().all()
 
 
 def get_review(db: Session, prediction_set_id: str | None, review_id: int) -> Row | None:

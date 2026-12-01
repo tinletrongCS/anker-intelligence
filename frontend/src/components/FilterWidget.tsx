@@ -1,8 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { Icon } from './Icon';
+import { number } from '../lib/format.mjs';
 
 export type FilterOption = { value: string; label: string };
+
+export function FilterResultCount({ count, unit = 'kết quả' }: { count: number; unit?: string }) {
+  return <span className="muted" role="status">Có {number(count)} {unit} phù hợp với bộ lọc</span>;
+}
 
 // Danh sách dài hơn ngưỡng này thì có ô tìm kiếm (vd. 273 sản phẩm)
 const SEARCH_THRESHOLD = 8;

@@ -3,9 +3,9 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from dependencies.common import ActivePredictionSet, DbSession, Pagination
-from schemas.base_schema import ERROR_RESPONSES, ApiResponse, Page
+from schemas.base_schema import ERROR_RESPONSES, ApiResponse
 from schemas.enums import AbsaStatus, Sentiment
-from schemas.review_schema import ReviewDetail, ReviewItem
+from schemas.review_schema import ReviewDetail, ReviewPage
 from services import review_service
 
 router = APIRouter(prefix="/reviews", tags=["Reviews"])
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/reviews", tags=["Reviews"])
 
 @router.get(
     "",
-    response_model=ApiResponse[Page[ReviewItem]],
+    response_model=ApiResponse[ReviewPage],
     responses=ERROR_RESPONSES,
     summary="Tìm review theo sản phẩm, aspect, sentiment và trạng thái AI",
 )

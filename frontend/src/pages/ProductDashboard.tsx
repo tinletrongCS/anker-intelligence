@@ -9,7 +9,7 @@ import { useBreadcrumbs } from '../components/AppShell';
 import { CategoryTag, EvidenceText, Stars } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
-import { FilterWidget } from '../components/FilterWidget';
+import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
 import { ReviewModal } from '../components/ReviewDetail';
 import { ErrorState } from '../components/States';
@@ -100,6 +100,9 @@ export function ProductDashboard() {
           ]}
           onChange={(value) => setFilters({ window: value })}
         />
+        {filters.window !== 'week' && aspects.data && !aspects.loading && (
+          <FilterResultCount count={windows.length} unit="kỳ có số liệu khía cạnh" />
+        )}
       </div>
 
       <div className="dash-grid">
