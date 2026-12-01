@@ -92,9 +92,11 @@ flowchart LR
 
 Nguyên tắc xuyên suốt:
 
-- **Kafka là đường vào duy nhất của dữ liệu.** Web và API chỉ đọc, không có endpoint ghi.
-- **KPI chỉ được tính ở một nơi là bảng Gold** do Spark job của R2 tạo, và được đối chiếu với Polars. API và
-  dashboard chỉ hiển thị, không tính lại.
+- **Review mới và kết quả AI vào database qua Kafka.** Riêng dữ liệu lịch sử (bộ CSV) do R2 nạp thẳng bằng script
+  ([mục 9](#r2--nạp-dữ-liệu-thật-và-gold-lên-supabase)). Web và API chỉ đọc, không có endpoint ghi.
+- **KPI chỉ được tính ở một nơi là bảng Gold** do R2 tạo. Hiện tại Gold do `sync_silver_to_public_gold.py` tạo
+  bằng SQL, chưa phải Spark ([mục 12](#12-các-điểm-cần-nhóm-chốt), dòng 8). API và dashboard chỉ hiển thị, không
+  tính lại.
 - **Chạy lại không đếm trùng.** Mọi bước ghi đều có khóa chống trùng (xem [mục 8](#8-cơ-sở-dữ-liệu)).
 - **Review chưa phân tích không bị coi là trung lập.** Trạng thái `pending` hoặc lỗi luôn được hiển thị riêng.
 
@@ -490,31 +492,101 @@ bảng `schema_migrations` đánh dấu file đó là đã áp dụng nên sẽ 
 
 ### R1 — ghi review mới và kết quả AI
 
-Review lịch sử (bộ CSV) do R2 nạp ([R2](#r2--nạp-dữ-liệu-thật-và-gold-lên-supabase)). R1 ghi review mới khi crawl
-live và ghi kết quả AI từ topic `absa.results.v1` (hợp đồng `absa_result_v1` trong `ai_model/src/contracts.py`).
+Review lịch sử (bộ CSV) do R2 nạp ([R2](#r2--nạp-dữ-liệu-thật-và-gold-lên-supabase)). R1 làm ba việc: ghi review
+mới khi crawl live, gửi review đang chờ cho AI (Router), và ghi kết quả AI từ topic `absa.results.v1` (hợp đồng
+`absa_result_v1` trong `ai_model/src/contracts.py`).
+
+Router và pg-sink dùng một `prediction_set_id` cấu hình cố định, trùng với id của AI worker, chứ không tự lấy set
+đang active. Nhờ vậy AI chạy được cho một phiên bản mới trong khi dashboard vẫn đọc phiên bản cũ (xem
+[R3](#r3--khai-báo-phiên-bản-ai-và-taxonomy)).
+
+**Lọc và khóa giống R2.** Review live chỉ được ghi khi là hàng Anker thuộc một trong các nhóm của taxonomy. Dùng lại
+`map_category()` và điều kiện brand trong `data_engineer/src/bronze_silver_kafka_pg.py`, không viết bộ lọc thứ hai.
+Khóa cũng theo định dạng của script đó: `product_key = 'amazon:' || parent_asin`, `review_key` như cột cùng tên ở
+Silver.
 
 **`content_hash` = `md5(text)`** (hex chữ thường, UTF-8). `text` là `full_text_for_nlp`, hoặc `review_text_clean`
 nếu trường kia rỗng, đã bỏ khoảng trắng hai đầu. Script của R2 tính theo đúng quy tắc này. Tính khác đi thì một review
-cũ crawl lại sẽ bị coi là đã sửa nội dung, sinh revision mới và quay về trạng thái chờ AI.
+cũ crawl lại sẽ bị coi là đã sửa nội dung, sinh revision mới và quay về trạng thái chờ AI. `full_text_for_nlp` gồm cả
+tiêu đề review, mà tiêu đề có thể lộ số sao ("Five Stars"). Nhóm chưa chốt có đổi sang `review_text_clean` hay không
+([mục 12](#12-các-điểm-cần-nhóm-chốt), dòng 7). Nếu đổi thì phải đổi trước khi chạy AI trên toàn bộ dữ liệu.
 
-Ghi trong một transaction và chỉ commit Kafka offset **sau khi** transaction thành công:
+#### Ghi review mới (từ `reviews.raw.v1`)
+
+Mỗi message ghi trong một transaction, và chỉ commit Kafka offset **sau khi** transaction thành công:
 
 ```sql
--- 1. Review mới: giữ một dòng cho mỗi review_key
+-- 0. Sản phẩm: tạo nếu chưa có. Thiếu bước này thì review của sản phẩm mới vi phạm khóa ngoại product_id
+INSERT INTO dim_product (product_key, category_id, product_name, sku)
+VALUES (%(product_key)s, %(category_id)s, %(product_name)s, %(parent_asin)s)
+ON CONFLICT (product_key) DO UPDATE SET product_name = EXCLUDED.product_name
+WHERE dim_product.product_name IS DISTINCT FROM EXCLUDED.product_name;
+
+-- 1. Review: một dòng cho mỗi review_key. product_id và category_id lấy từ dim_product, như script của R2
 INSERT INTO review (review_key, product_id, category_id, review_created_at)
-VALUES (...)
+SELECT %(review_key)s, dp.product_id, dp.category_id, %(review_created_at)s
+FROM dim_product dp
+WHERE dp.product_key = %(product_key)s
 ON CONFLICT (review_key) DO UPDATE SET updated_at = now()
 RETURNING review_id;
 
 -- 2. Nội dung: chỉ tạo revision khi content_hash mới
 INSERT INTO review_revision (review_id, content_hash, "text", rating, fetched_at, ingest_mode, first_event_id)
-VALUES (...)
+VALUES (%(review_id)s, %(content_hash)s, %(text)s, %(rating)s, %(fetched_at)s, 'live', %(event_id)s)
 ON CONFLICT (review_id, content_hash) DO NOTHING
 RETURNING revision_id;
 -- Có revision_id trả về: UPDATE review SET current_revision_id = <revision_id> WHERE review_id = <review_id>;
+```
 
--- 3. Kết quả AI: tìm revision theo review_key + content_hash của bản ghi kết quả.
---    Lỗi không được ghi đè một kết quả ok.
+#### Gửi review cho AI (Router)
+
+Router chạy hai lượt, cả hai nhận `%(prediction_set_id)s`. Lượt 1 lấy các review chưa có kết quả nào. Router đi
+theo thứ tự `revision_id` và lưu mốc (`after_revision_id`) sau mỗi lô, ngay khi `producer.flush()` thành công. Nếu
+Router dừng giữa chừng, lần chạy sau đi tiếp từ mốc chứ không gửi lại từ đầu:
+
+```sql
+SELECT rr.revision_id, r.review_key, rr.content_hash, r.category_id, rr."text"
+FROM review r
+JOIN review_revision rr ON rr.revision_id = r.current_revision_id
+LEFT JOIN absa_prediction ap
+       ON ap.revision_id = rr.revision_id
+      AND ap.prediction_set_id = %(prediction_set_id)s
+WHERE rr.has_text
+  AND ap.prediction_id IS NULL
+  AND rr.revision_id > %(after_revision_id)s   -- mốc đã lưu; lần đầu là 0
+ORDER BY rr.revision_id
+LIMIT %(batch_size)s;
+```
+
+Lượt 2 gửi lại các review bị `model_error` (timeout, hết bộ nhớ…). Không gửi lại `invalid_output`, vì đó là kết
+quả sau khi worker đã tự thử lại. Mỗi lần thử cách nhau ít nhất 30 phút. Sau 24 giờ kể từ lần lỗi đầu tiên thì
+ngừng. `stored_at` là lúc ghi kết quả đầu tiên, bước 3 bên dưới không cập nhật cột này:
+
+```sql
+SELECT rr.revision_id, r.review_key, rr.content_hash, r.category_id, rr."text"
+FROM review r
+JOIN review_revision rr ON rr.revision_id = r.current_revision_id
+JOIN absa_prediction ap
+  ON ap.revision_id = rr.revision_id
+ AND ap.prediction_set_id = %(prediction_set_id)s
+WHERE ap.status = 'model_error'
+  AND ap.predicted_at < now() - interval '30 minutes'
+  AND ap.stored_at > now() - interval '24 hours'
+ORDER BY rr.revision_id;
+```
+
+Chỉ chạy lượt 2 khi hàng đợi request đã hết, tức consumer lag của worker bằng 0. Nếu chạy lúc hàng đợi còn dài, một
+review vừa gửi lại vẫn đang nằm chờ và sẽ bị gửi thêm lần nữa. Lúc hàng đợi hết cũng là lúc nên chạy lượt 1 từ mốc 0
+một lần, để lấy nốt những revision bị sót do commit muộn hơn revision có id lớn hơn. Message có gửi trùng cũng không
+làm sai dữ liệu: kết quả `ok` thứ hai của cùng một revision không trả về `prediction_id` ở bước 3, nên bước 4 bị bỏ
+qua.
+
+#### Ghi kết quả AI (từ `absa.results.v1`)
+
+Cùng quy tắc transaction và Kafka offset như khi ghi review:
+
+```sql
+-- 3. Tìm revision theo review_key + content_hash của bản ghi kết quả. Lỗi không được ghi đè một kết quả ok
 INSERT INTO absa_prediction (revision_id, prediction_set_id, status, error_message, predicted_at)
 SELECT rr.revision_id, %(prediction_set_id)s, %(status)s, %(error_message)s, %(predicted_at)s
 FROM review r
@@ -531,21 +603,14 @@ INSERT INTO absa_aspect (prediction_id, aspect_id, sentiment, evidence_text, evi
 VALUES (...);
 ```
 
-Danh sách review cần gửi cho AI, tức các review đang chờ của prediction set active:
-
-```sql
-SELECT r.review_key, rr.content_hash, r.category_id, rr."text"
-FROM review r
-JOIN review_revision rr ON rr.revision_id = r.current_revision_id
-LEFT JOIN absa_prediction ap
-       ON ap.revision_id = rr.revision_id
-      AND ap.prediction_set_id = (SELECT prediction_set_id FROM prediction_set WHERE is_active)
-WHERE rr.has_text AND ap.prediction_id IS NULL;
-```
-
 Cột `has_text` do database tự tính, không cần ghi. Câu 2 và quy tắc "lỗi không ghi đè kết quả ok" của câu 3 có test
-trên PostgreSQL 16 (`backend/tests/test_postgres_constraints.py`). Câu 3–4 đầy đủ và câu lấy danh sách chờ AI đã chạy
-thử trên DB diễn tập có 157 nghìn review thật, với hai trường hợp: lỗi rồi thành công, thành công rồi lỗi đến muộn.
+trên PostgreSQL 16 (`backend/tests/test_postgres_constraints.py`). Các câu còn lại (0–4 và hai lượt của Router) đã
+chạy thử trên DB diễn tập có 157 nghìn review thật. Các tình huống đã thử:
+
+- Sản phẩm mới.
+- Lỗi rồi thành công, và thành công rồi lỗi đến muộn.
+- Kết quả `ok` gửi trùng.
+- Gửi lại `model_error`: còn trong thời gian giãn cách, đã quá 24 giờ, và với `invalid_output`.
 
 ### R2 — nạp dữ liệu thật và Gold lên Supabase
 
@@ -603,19 +668,32 @@ cần làm lại bước dưới khi đổi model, prompt hoặc taxonomy, và k
 Trong `backend/`, với `.env` trỏ tới Supabase:
 
 ```bash
-python -m scripts.prediction_set list   # xem set nào đang active
+python -m scripts.prediction_set list   # set nào đang active, số kết quả AI và số dòng Gold của từng set
 
-# Đăng ký và bật phiên bản mới, giá trị lấy từ ai_model/conf/runtime.toml [prediction_set].
-# Kết quả của phiên bản cũ được giữ nguyên
-python -m scripts.prediction_set register --id qwen35_2b_prompt_v1_taxonomy_v2 \
-    --model "Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc" --prompt prompt_v1 --activate
+# 1. Đăng ký phiên bản mới nhưng CHƯA bật. Giá trị lấy từ ai_model/conf/runtime.toml [prediction_set]
+python -m scripts.prediction_set register --id <id mới> --model "<model>@<revision>" --prompt <prompt_version>
 
-# Chuyển lại một phiên bản đã đăng ký
-python -m scripts.prediction_set activate --id <prediction_set_id>
+# 2. R1 chạy Router và pg-sink với prediction_set_id = <id mới>. Trong lúc này dashboard vẫn đọc set cũ.
+
+# 3. AI chạy xong: R2 dựng Gold cho set mới (lệnh chạy trong project/). Gold của set cũ giữ nguyên
+python data_engineer/src/sync_silver_to_public_gold.py --gold-only --prediction-set-id <id mới>
+
+# 4. Xem lại số kết quả và Gold bằng lệnh list, rồi bật. Gold đã có sẵn nên dashboard chuyển sang set mới ngay
+python -m scripts.prediction_set activate --id <id mới>
+
+# Quay lại phiên bản cũ: kết quả và Gold của nó vẫn còn
+python -m scripts.prediction_set activate --id <id cũ>
 ```
 
+`register --activate` vẫn đăng ký và bật luôn trong một lệnh. Lệnh này chỉ hợp cho phiên bản đầu tiên, lúc chưa có
+set nào để dashboard đọc. Bật một set chưa có Gold thì dashboard báo `GOLD_NOT_READY` cho tới khi R2 chạy bước 3.
+
 Script từ chối taxonomy khác `docs/taxonomy_v2.json`, vì API bỏ qua những set đó. Nó cũng từ chối đăng ký lại một id
-đã có với model, prompt hoặc taxonomy khác. Sau khi đổi set active, R2 chạy `--gold-only` để dựng Gold cho set mới.
+đã có với model, prompt hoặc taxonomy khác.
+
+Set hiện tại đã active từ đầu và chưa có kết quả nào. Với set này, R2 chỉ chạy `--gold-only` sau khi AI chạy xong
+một đợt. Dashboard đọc Gold, nên số liệu chỉ đổi khi Gold được dựng lại. Dựng Gold khi mới có vài phần trăm kết quả
+thì cảnh báo sẽ tính trên mẫu quá nhỏ.
 
 Taxonomy được nạp vào `dim_aspect` (danh sách khía cạnh) và `aspect_applicability` (khía cạnh nào áp dụng cho
 ngành hàng nào, giá trị `true`/`false`). Tại mỗi thời điểm chỉ có **một** `prediction_set` active, điều này do
@@ -729,6 +807,8 @@ File Handoff chưa quy định chi tiết các điểm dưới đây. Code hiệ
 | 4 | Bảng `dim_aspect` và `aspect_applicability` | Lưu taxonomy của R3 ngay trong database |
 | 5 | Trả mã `GOLD_NOT_READY` (503) khi chưa có Gold | Không hiển thị số 0 thay cho dữ liệu chưa có |
 | 6 | Cảm xúc `mixed` có tính vào `negative_count` hay không | Chưa chốt. Dữ liệu minh họa và script Gold của R2 hiện chỉ đếm `negative` |
+| 7 | Đổi `review_revision.text` và `content_hash` sang `review_text_clean`, bỏ tiêu đề | Tiêu đề có thể lộ số sao ("Five Stars"), mà AI không được biết số sao. Chưa chốt, cần R1, R2, R3. Phải đổi **trước** khi chạy AI trên toàn bộ dữ liệu: đổi sau thì hash mới không khớp với kết quả đã có, mọi review quay về chờ AI |
+| 8 | Spark đứng ở đâu trong luồng dữ liệu thật | Gold lên web do script SQL tạo, còn E04 (`--publish-pg`) ghi ra cấu trúc khác `001_init.sql`. Chưa chốt, cần R2: hoặc ghi rõ Spark là nhánh phân tích offline, hoặc sửa E04 ghi đúng cấu trúc của API |
 
 ## 13. Dữ liệu và liêm chính học thuật
 

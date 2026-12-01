@@ -2,17 +2,17 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 
 import { API_BASE } from '../api/client';
-import type { Freshness, MatrixItem, Overview, Taxonomy } from '../api/types';
+import type { Freshness, MatrixItem, Taxonomy } from '../api/types';
 import { useApi } from '../api/useApi';
 import { useBreadcrumbs } from '../components/AppShell';
 import { CategoryIcons, CategoryTag, CountBadge } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
-import { FilterWidget, normalizeText } from '../components/FilterWidget';
+import { FilterResultCount, FilterWidget, normalizeText } from '../components/FilterWidget';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { PageHeader, usePageTitle } from '../components/Page';
-import { EmptyState } from '../components/States';
+import { EmptyState, ErrorState } from '../components/States';
 import { Truncate } from '../components/Truncate';
 import { date, number } from '../lib/format.mjs';
 import { useLabels } from '../lib/labels';
@@ -21,14 +21,10 @@ import { useModalParam, useSearchState } from '../lib/useSearchState';
 type Category = Taxonomy['categories'][number];
 type Aspect = Taxonomy['aspects'][number];
 
-/** Số đánh giá AI đã gắn khía cạnh, theo cặp nhóm × khía cạnh (bảng Gold, toàn thời gian). null = chưa biết. */
-function useMentionCounts() {
-  const matrix = useApi<{ items: MatrixItem[] }>('/aspects/matrix');
-  return useMemo(() => {
-    if (!matrix.data) return null;
-    return new Map(matrix.data.items.map((i) => [`${i.category_id}|${i.aspect_id}`, i]));
-  }, [matrix.data]);
-}
+type TaxonomyActivity = {
+  categories: { category_id: string; review_count: number; pending_count: number }[];
+  mentions: Omit<MatrixItem, 'negative_rate'>[];
+};
 
 export function DataPage() {
   usePageTitle('Danh mục & tình trạng dữ liệu');
@@ -39,7 +35,6 @@ export function DataPage() {
   const [aspectFilters, setAspectFilters] = useSearchState({ ap_category: '', ap_q: '' });
   const freshness = useApi<Freshness>('/system/freshness');
   const taxonomy = useApi<Taxonomy>('/taxonomy');
-  const mentions = useMentionCounts();
   const docsUrl = API_BASE.replace(/\/api\/v1$/, '') + '/docs';
   const data = taxonomy.data;
   const category = data?.categories.find((row) => row.category_id === categoryParam);
@@ -176,6 +171,9 @@ export function DataPage() {
                     Xóa bộ lọc
                   </button>
                 )}
+                {(aspectFilters.ap_q || aspectFilters.ap_category) && (
+                  <FilterResultCount count={filteredAspects.length} unit="khía cạnh" />
+                )}
               </div>
               {filteredAspects.length === 0 ? (
                 <EmptyState title="Không có khía cạnh phù hợp" body="Thử từ khóa khác hoặc xóa bộ lọc." />
@@ -245,8 +243,6 @@ export function DataPage() {
           data={data}
           category={category}
           aspect={aspect}
-          mentions={mentions}
-          pendingTotal={freshness.data?.pending_count ?? null}
           onClose={category ? closeCategory : closeAspect}
         />
       )}
@@ -260,19 +256,19 @@ function TaxonomyDetail({
   data,
   category,
   aspect,
-  mentions,
-  pendingTotal,
   onClose,
 }: {
   data: Taxonomy;
   category?: Category;
   aspect?: Aspect;
-  mentions: Map<string, MatrixItem> | null;
-  pendingTotal: number | null;
   onClose: () => void;
 }) {
   const labels = useLabels();
-  const overview = useApi<Overview>(category ? '/overview' : null, { category_id: category?.category_id });
+  const activity = useApi<TaxonomyActivity>('/taxonomy/activity');
+  const mentions = useMemo(() => activity.data && new Map(
+    activity.data.mentions.map((item) => [`${item.category_id}|${item.aspect_id}`, item]),
+  ), [activity.data]);
+  const categoryStats = activity.data?.categories.find((item) => item.category_id === category?.category_id);
 
   const rows: DetailRow[] = category
     ? data.aspects
@@ -298,7 +294,7 @@ function TaxonomyDetail({
 
   const countOf = (row: DetailRow) => (mentions ? (mentions.get(`${row.categoryId}|${row.aspectId}`) ?? null) : undefined);
   const totalMentions = mentions ? rows.reduce((sum, row) => sum + (countOf(row)?.mention_count ?? 0), 0) : null;
-  const pending = category ? (overview.data?.pending_count ?? null) : pendingTotal;
+  const pending = categoryStats?.pending_count;
 
   const reviewsLink = (row: DetailRow) =>
     `/reviews?${new URLSearchParams({ category_id: row.categoryId, aspect_id: row.aspectId })}`;
@@ -313,7 +309,7 @@ function TaxonomyDetail({
         <>
           {category ? <CategoryTag id={category.category_id} /> : <span className="code">{aspect?.aspect_id}</span>}
           {category && <span className="code">{category.category_id}</span>}
-          {category && <CountBadge value={overview.data?.review_count} unit="đánh giá" />}
+          {category && <CountBadge value={activity.data ? categoryStats?.review_count ?? 0 : null} unit="đánh giá" />}
           <CountBadge value={totalMentions} unit="lượt nhắc khía cạnh" emptyText="Chưa có nhãn AI" />
           {pending != null && pending > 0 && <CountBadge value={pending} unit="chờ AI" tone="pending" />}
         </>
@@ -336,11 +332,10 @@ function TaxonomyDetail({
           {aspect.description}
         </p>
       )}
+      {activity.error && <ErrorState error={activity.error} onRetry={activity.reload} />}
       {totalMentions === 0 && (
         <p className="modal-note">
-          Chưa có đánh giá nào được AI gắn {category ? 'khía cạnh của nhóm này' : 'khía cạnh này'}
-          {pending ? `: ${number(pending)} đánh giá đang chờ AI phân tích.` : '.'} Số liệu sẽ có sau khi kết quả AI được
-          ghi và bảng Gold được dựng lại.
+          Chưa có đánh giá nào được AI gắn {category ? 'khía cạnh của nhóm này' : 'khía cạnh này'} trong phiên bản AI hiện hành.
         </p>
       )}
       <h3 className="modal-section-title">
@@ -408,25 +403,17 @@ function TaxonomyDetail({
             key: 'go',
             header: '',
             width: 120,
-            render: (r) => {
-              // Chưa biết số liệu (API lỗi) thì vẫn cho xem; biết chắc bằng 0 thì khóa để không mở trang trống
-              const empty = countOf(r) !== undefined && (countOf(r)?.mention_count ?? 0) === 0;
-              return empty ? (
-                <span className="link-disabled" title="Chưa có đánh giá nào được AI gắn khía cạnh này">
-                  Xem đánh giá <Icon name="chevronRight" />
-                </span>
-              ) : (
-                <Link
-                  className="action-link"
-                  to={reviewsLink(r)}
-                  aria-label={`Xem đánh giá về ${category ? r.name : aspect?.display_name} của ${
-                    category ? labels.category(category.category_id) : r.name
-                  }`}
-                >
-                  Xem đánh giá <Icon name="chevronRight" />
-                </Link>
-              );
-            },
+            render: (r) => (
+              <Link
+                className="action-link"
+                to={reviewsLink(r)}
+                aria-label={`Xem đánh giá về ${category ? r.name : aspect?.display_name} của ${
+                  category ? labels.category(category.category_id) : r.name
+                }`}
+              >
+                Xem đánh giá <Icon name="chevronRight" />
+              </Link>
+            ),
           },
         ]}
       />

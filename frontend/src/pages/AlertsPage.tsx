@@ -7,7 +7,7 @@ import { useBreadcrumbs } from '../components/AppShell';
 import { AlertBadge, CategoryTag } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
-import { FilterWidget } from '../components/FilterWidget';
+import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
 import { Truncate } from '../components/Truncate';
 import { alertStatus, day, number, percent } from '../lib/format.mjs';
@@ -59,6 +59,9 @@ export function AlertsPage() {
           options={STATUSES.map((value) => ({ value, label: alertStatus(value) }))}
           onChange={(value) => setFilters({ status: value })}
         />
+        {(filters.category_id || filters.status) && !alerts.loading && alerts.data && (
+          <FilterResultCount count={rows.length} unit="cảnh báo" />
+        )}
       </div>
       <div className="dash-grid">
         {STATUSES.map((value) => (

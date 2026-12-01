@@ -7,7 +7,7 @@ import { useBreadcrumbs } from '../components/AppShell';
 import { CategoryTag } from '../components/Badges';
 import { Card } from '../components/Card';
 import { DataTable } from '../components/DataTable';
-import { FilterWidget, normalizeText } from '../components/FilterWidget';
+import { FilterResultCount, FilterWidget, normalizeText } from '../components/FilterWidget';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
 import { Truncate } from '../components/Truncate';
 import { number, percent } from '../lib/format.mjs';
@@ -55,6 +55,9 @@ export function ProductsPage() {
             options={[{ value: filters.q, label: `“${filters.q}”` }]}
             onChange={(value) => setFilters({ q: value })}
           />
+        )}
+        {(filters.q || filters.category_id) && !products.loading && products.data && (
+          <FilterResultCount count={rows.length} unit="sản phẩm" />
         )}
       </div>
       <Card

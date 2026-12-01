@@ -7,9 +7,9 @@ from dependencies.common import PageParams
 from models import AbsaAspect
 from repositories import catalog_repository, review_repository
 from repositories.review_repository import ReviewFilter
-from schemas.base_schema import ApiResponse, Meta, Page
+from schemas.base_schema import ApiResponse, Meta
 from schemas.enums import AbsaStatus, Sentiment
-from schemas.review_schema import PredictionItem, ReviewDetail, ReviewItem
+from schemas.review_schema import PredictionItem, ReviewDetail, ReviewItem, ReviewPage
 from services.common import resolve_product, validate_category
 
 
@@ -41,7 +41,7 @@ def list_reviews(
     aspect_id: str | None = None,
     sentiment: Sentiment | None = None,
     status: AbsaStatus | None = None,
-) -> ApiResponse[Page[ReviewItem]]:
+) -> ApiResponse[ReviewPage]:
     if category_id:
         validate_category(db, category_id)
     product_id = resolve_product(db, product_uid).product_id if product_uid else None
@@ -54,7 +54,7 @@ def list_reviews(
         sentiment=sentiment.value if sentiment else None,
         status=status.value if status else None,
     )
-    rows = review_repository.list_reviews(db, prediction_set_id, flt, after_id, page.limit + 1)
+    rows, total = review_repository.list_reviews(db, prediction_set_id, flt, after_id, page.limit + 1)
     has_more = len(rows) > page.limit
     rows = rows[: page.limit]
 
@@ -64,8 +64,8 @@ def list_reviews(
     items = [ReviewItem(**_item_fields(row, aspects)) for row in rows]
     next_cursor = encode_cursor(rows[-1].review_id) if has_more else None
     # data_as_of = null: danh sách review đọc trực tiếp bảng review, không qua Gold
-    return ApiResponse[Page[ReviewItem]](
-        data=Page[ReviewItem](items=items, next_cursor=next_cursor),
+    return ApiResponse[ReviewPage](
+        data=ReviewPage(items=items, next_cursor=next_cursor, total_count=total),
         meta=Meta(prediction_set_id=prediction_set_id),
     )
 

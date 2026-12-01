@@ -79,9 +79,6 @@ export function useApi<T>(path: string | null, params: Params = {}): ApiState<T>
   return useCachedRequest<T>(key, (signal) => apiGet<T>(path!, params, signal));
 }
 
-// Chặn vòng lặp vô hạn nếu API trả cursor lỗi: 50 trang × 100 = 5.000 bản ghi
-const MAX_PAGES = 50;
-
 /**
  * Gọi endpoint phân trang bằng cursor và gom đủ mọi trang (API giới hạn 100 bản ghi mỗi trang).
  * Dùng cho danh sách nhỏ cần hiện đủ, vd. 273 sản phẩm. Kết quả có next_cursor = null.
@@ -92,13 +89,15 @@ export function useAllPages<T>(path: string | null, params: Params = {}): ApiSta
     const items: T[] = [];
     let cursor: string | null = null;
     let meta: Meta | null = null;
-    for (let page = 0; page < MAX_PAGES; page += 1) {
+    const seen = new Set<string>();
+    do {
       const response: ApiResponse<Page<T>> = await apiGet<Page<T>>(path!, { ...params, limit: 100, cursor }, signal);
       items.push(...response.data.items);
       meta = response.meta;
       cursor = response.data.next_cursor;
-      if (!cursor) break;
-    }
+      if (cursor && seen.has(cursor)) throw new ApiError(0, 'INVALID_CURSOR', 'Cursor phân trang bị lặp.');
+      if (cursor) seen.add(cursor);
+    } while (cursor);
     return { data: { items, next_cursor: null }, meta: meta! };
   });
 }

@@ -7,7 +7,7 @@ import { useBreadcrumbs } from '../components/AppShell';
 import { CategoryTag, EvidenceText, Stars, StatusBadge } from '../components/Badges';
 import { Card } from '../components/Card';
 import { DataTable } from '../components/DataTable';
-import { FilterWidget } from '../components/FilterWidget';
+import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
 import { Icon } from '../components/Icon';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
 import { ReviewModal } from '../components/ReviewDetail';
@@ -43,7 +43,7 @@ export function ReviewsPage() {
   const filterKey = `${filters.category_id}|${filters.product_uid}|${filters.aspect_id}|${filters.sentiment}|${filters.status}|${filters.limit}`;
   useEffect(() => setHistory([]), [filterKey]);
 
-  const reviews = useApi<Page<Review>>('/reviews', { ...filters, limit: pageSize });
+  const reviews = useApi<Page<Review> & { total_count: number }>('/reviews', { ...filters, limit: pageSize });
   // Đủ mọi sản phẩm (API trả tối đa 100 mỗi trang) để hiện tên và cho bộ lọc Sản phẩm
   const products = useAllPages<Product>('/products', { category_id: filters.category_id });
   const productNames = useMemo(
@@ -117,6 +117,9 @@ export function ReviewsPage() {
           >
             Xóa bộ lọc
           </button>
+        )}
+        {activeFilters && !reviews.loading && reviews.data?.total_count != null && (
+          <FilterResultCount count={reviews.data.total_count} unit="đánh giá" />
         )}
       </div>
 
