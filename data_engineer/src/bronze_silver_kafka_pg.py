@@ -2,8 +2,10 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,50 +26,33 @@ VALID_CATEGORIES = {
 TOPIC_SILVER_CLEAN = "silver.anker.reviews.clean.v1"
 TOPIC_SILVER_FILTERED = "silver.anker.reviews.filtered.v1"
 
+RE_STAR_TITLE = re.compile(r"^(one|two|three|four|five)\s+stars?$", re.IGNORECASE)
+RE_VIDEO_TAG = re.compile(r"\[\[VIDEOID:[^\]]*\]\]", re.IGNORECASE)
+RE_ASIN_WITH_NAME = re.compile(r"\[\[ASIN:[^\s\]]+\s+([^\]]+)\]\]", re.IGNORECASE)
+RE_ASIN_ONLY = re.compile(r"\[\[ASIN:[^\]]*\]\]", re.IGNORECASE)
+RE_URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+RE_EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+RE_PHONE = re.compile(r"(?<!\w)(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]\d{3,4}[\s.-]\d{3,4}(?!\w)")
+RE_MULTI_SPACE = re.compile(r"\s+")
+
+EMPTY_PLACEHOLDERS = {"none", "n/a", "na", "null", "nan"}
+
 WIRELESS_KEYWORDS = (
-    "wireless",
-    "maggo",
-    "magsafe",
-    "qi2",
-    "qi ",
-    "charging pad",
-    "charging stand",
-    "magnetic charger",
-    "magnetic charging",
+    "wireless", "maggo", "magsafe", "qi2", "qi ",
+    "charging pad", "charging stand", "magnetic charger", "magnetic charging",
 )
 PHONE_CASE_KEYWORDS = (
-    "iphone",
-    "galaxy",
-    "pixel",
-    "phone case",
-    "slim case",
-    "magnetic case",
-    "bumper",
-    "protective case for",
+    "iphone", "galaxy", "pixel", "phone case",
+    "slim case", "magnetic case", "bumper", "protective case for",
 )
 NON_PHONE_CASE_KEYWORDS = (
-    "travel case",
-    "carrying case",
-    "storage bag",
-    "organizer",
-    "earbud",
-    "soundcore",
-    "pouch",
-    "sleeve for laptop",
-    "macbook",
+    "travel case", "carrying case", "storage bag", "organizer",
+    "earbud", "soundcore", "pouch", "sleeve for laptop", "macbook",
 )
 OUT_OF_SCOPE_CATEGORIES = {
-    "WIRELESS_AUDIO",
-    "EARPHONES",
-    "HEADPHONES",
-    "SPEAKER",
-    "HUB",
-    "DOCK",
-    "USB_HUB",
-    "DOCKING_STATION",
-    "AUDIO",
-    "WEBCAM",
-    "PROJECTOR",
+    "WIRELESS_AUDIO", "EARPHONES", "HEADPHONES", "SPEAKER",
+    "HUB", "DOCK", "USB_HUB", "DOCKING_STATION",
+    "AUDIO", "WEBCAM", "PROJECTOR",
 }
 
 
@@ -92,6 +77,51 @@ def parse_float(val: str | None) -> float | None:
     if val is None or val.strip() == "":
         return None
     return float(val)
+
+
+def sanitize_fragment(raw: str | None) -> str:
+    if not raw:
+        return ""
+    s = raw.strip()
+    if s.lower() in EMPTY_PLACEHOLDERS:
+        return ""
+    s = RE_VIDEO_TAG.sub(" ", s)
+    s = RE_ASIN_WITH_NAME.sub(r" \1 ", s)
+    s = RE_ASIN_ONLY.sub(" ", s)
+    s = RE_URL.sub(" ", s)
+    s = RE_EMAIL.sub("[EMAIL]", s)
+    s = RE_PHONE.sub("[PHONE]", s)
+    s = RE_MULTI_SPACE.sub(" ", s).strip()
+    return "" if s.lower() in EMPTY_PLACEHOLDERS else s
+
+
+def build_clean_nlp_text(rev_title: str | None, rev_text: str | None) -> tuple[str | None, str | None, str | None, str | None]:
+    """Trả về (clean_title, clean_text, full_text_for_nlp, content_hash)."""
+    title = sanitize_fragment(rev_title)
+    text = sanitize_fragment(rev_text)
+
+    # 1. Bỏ title leak sao ("Five Stars", "One Star", ...)
+    if title and RE_STAR_TITLE.match(title):
+        title = ""
+
+    # 2. Bỏ title trùng hoặc là tiền tố cắt "..." của text
+    if title and text:
+        t_norm = title.rstrip(".… ").lower()
+        x_norm = text.lower()
+        if not t_norm or t_norm == x_norm or (len(t_norm) >= 4 and x_norm.startswith(t_norm)):
+            title = ""
+
+    if title and text:
+        sep = " " if title[-1] in ".!?:;" else ". "
+        full_text = f"{title}{sep}{text}".strip()
+    else:
+        full_text = (text or title).strip()
+
+    if not full_text:
+        return (title or None), (text or None), None, None
+
+    content_hash = hashlib.md5(full_text.encode("utf-8")).hexdigest()
+    return (title or None), (text or None), full_text, content_hash
 
 
 def load_parent_asin_override(path: Path | None) -> dict[str, str]:
@@ -223,12 +253,16 @@ def ensure_pg_schema(conn: psycopg.Connection) -> None:
         review_title_clean   TEXT,
         review_text_clean    TEXT,
         full_text_for_nlp    TEXT,
+        content_hash         TEXT,
         has_text             BOOLEAN NOT NULL,
         review_created_at    TIMESTAMPTZ,
         fetched_at           TIMESTAMPTZ,
         batch_id             TEXT,
         processed_at         TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+
+    ALTER TABLE de_lakehouse.silver_reviews_clean
+        ADD COLUMN IF NOT EXISTS content_hash TEXT;
 
     CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_filtered (
         review_key           TEXT PRIMARY KEY,
@@ -375,19 +409,22 @@ def load_bronze_to_postgres(
 
 def process_bronze_to_silver_and_kafka(
     conn: psycopg.Connection,
-    bootstrap_servers: str,
+    bootstrap_servers: str | None,
     asin_override: dict[str, str],
 ) -> None:
-    ensure_kafka_topics(bootstrap_servers)
-    producer = KafkaProducer(
-        bootstrap_servers=bootstrap_servers,
-        key_serializer=lambda k: k.encode("utf-8"),
-        value_serializer=lambda v: json.dumps(v, ensure_ascii=False, default=str).encode("utf-8"),
-        acks="all",
-    )
+    producer = None
+    if bootstrap_servers:
+        ensure_kafka_topics(bootstrap_servers)
+        producer = KafkaProducer(
+            bootstrap_servers=bootstrap_servers,
+            key_serializer=lambda k: k.encode("utf-8"),
+            value_serializer=lambda v: json.dumps(v, ensure_ascii=False, default=str).encode("utf-8"),
+            acks="all",
+        )
 
     clean_pg_rows: list[tuple[Any, ...]] = []
     filtered_pg_rows: list[tuple[Any, ...]] = []
+    seen_cross_listing: set[tuple[str, str, str]] = set()
     stats_reason: dict[str, int] = {}
     stats_category: dict[str, int] = {}
 
@@ -397,6 +434,7 @@ def process_bronze_to_silver_and_kafka(
             r.event_id,
             r.asin,
             r.parent_asin,
+            r.user_id,
             COALESCE(NULLIF(TRIM(r.brand_normalized), ''), p.brand_normalized) AS brand_normalized,
             COALESCE(NULLIF(TRIM(r.product_category), ''), p.product_category) AS raw_category,
             p.title AS product_title,
@@ -404,15 +442,15 @@ def process_bronze_to_silver_and_kafka(
             r.rating,
             r.review_title_clean,
             r.review_text_clean,
-            r.full_text_for_nlp,
-            r.is_empty_text,
             r.review_timestamp_utc,
+            r.review_date,
             COALESCE(r.cleaned_timestamp, r.ingest_timestamp) AS fetched_at,
             r.batch_id,
             COALESCE(r.is_test, false) AS is_test
         FROM de_lakehouse.bronze_prod_clean_review r
         LEFT JOIN de_lakehouse.bronze_dim_product p
             ON r.parent_asin = p.parent_asin
+        ORDER BY r.review_timestamp_utc ASC NULLS LAST, r.review_id ASC
     """
 
     with conn.cursor() as cur:
@@ -421,9 +459,9 @@ def process_bronze_to_silver_and_kafka(
 
     for row in rows:
         (
-            review_key, event_id, asin, parent_asin, brand, raw_cat,
-            prod_title, cats_json, rating, rev_title, rev_text, full_text,
-            is_empty_text, created_at, fetched_at, batch_id, is_test,
+            review_key, event_id, asin, parent_asin, user_id, brand, raw_cat,
+            prod_title, cats_json, rating, rev_title, rev_text,
+            created_at, review_date, fetched_at, batch_id, is_test,
         ) = row
 
         product_key = f"amazon:{parent_asin}" if parent_asin else None
@@ -443,32 +481,41 @@ def process_bronze_to_silver_and_kafka(
                 parent_asin, raw_cat, prod_title, cats_json, asin_override
             )
 
+        clean_title, clean_text, full_text, content_hash = build_clean_nlp_text(rev_title, rev_text)
+
+        # Dedupe xuyên listing: cùng (user_id, text chuẩn hóa, review_date)
+        if filter_reason is None and mapped_cat is not None and user_id and full_text and review_date:
+            dedupe_key = (user_id.strip(), full_text.lower(), str(review_date))
+            if dedupe_key in seen_cross_listing:
+                filter_reason = "duplicate_cross_listing"
+            else:
+                seen_cross_listing.add(dedupe_key)
+
         if filter_reason is None and mapped_cat is not None:
-            has_text = not bool(is_empty_text) and bool((rev_text or "").strip())
+            has_text = bool(full_text)
             clean_pg_rows.append((
                 review_key, event_id, product_key, parent_asin, asin,
                 "Anker", mapped_cat, raw_cat, prod_title, rating,
-                rev_title, rev_text, full_text, has_text,
+                clean_title, clean_text, full_text, content_hash, has_text,
                 created_at, fetched_at, batch_id,
             ))
-            payload = {
-                "layer": "silver_clean",
-                "review_key": review_key,
-                "event_id": event_id,
-                "product_key": product_key,
-                "parent_asin": parent_asin,
-                "brand_normalized": "Anker",
-                "category_id": mapped_cat,
-                "raw_product_category": raw_cat,
-                "rating": rating,
-                "has_text": has_text,
-                "review_title_clean": rev_title,
-                "review_text_clean": rev_text,
-                "review_created_at": created_at,
-                "fetched_at": fetched_at,
-                "batch_id": batch_id,
-            }
-            producer.send(TOPIC_SILVER_CLEAN, key=review_key, value=payload)
+            if producer:
+                payload = {
+                    "layer": "silver_clean",
+                    "review_key": review_key,
+                    "event_id": event_id,
+                    "product_key": product_key,
+                    "parent_asin": parent_asin,
+                    "brand_normalized": "Anker",
+                    "category_id": mapped_cat,
+                    "content_hash": content_hash,
+                    "has_text": has_text,
+                    "text": full_text,
+                    "review_created_at": created_at,
+                    "fetched_at": fetched_at,
+                    "batch_id": batch_id,
+                }
+                producer.send(TOPIC_SILVER_CLEAN, key=review_key, value=payload)
             stats_category[mapped_cat] = stats_category.get(mapped_cat, 0) + 1
         else:
             reason = filter_reason or "unknown_filter_reason"
@@ -476,19 +523,14 @@ def process_bronze_to_silver_and_kafka(
                 review_key, event_id, product_key, parent_asin,
                 brand_clean or None, raw_cat, prod_title, reason, is_test, batch_id,
             ))
-            payload = {
-                "layer": "silver_filtered",
-                "review_key": review_key,
-                "event_id": event_id,
-                "product_key": product_key,
-                "parent_asin": parent_asin,
-                "brand_normalized": brand_clean or None,
-                "raw_product_category": raw_cat,
-                "filter_reason": reason,
-                "is_test": is_test,
-                "batch_id": batch_id,
-            }
-            producer.send(TOPIC_SILVER_FILTERED, key=review_key, value=payload)
+            if producer:
+                payload = {
+                    "layer": "silver_filtered",
+                    "review_key": review_key,
+                    "filter_reason": reason,
+                    "batch_id": batch_id,
+                }
+                producer.send(TOPIC_SILVER_FILTERED, key=review_key, value=payload)
             stats_reason[reason] = stats_reason.get(reason, 0) + 1
 
     with conn.cursor() as cur:
@@ -500,8 +542,8 @@ def process_bronze_to_silver_and_kafka(
                     review_key, event_id, product_key, parent_asin, asin,
                     brand_normalized, category_id, raw_product_category, product_title,
                     rating, review_title_clean, review_text_clean, full_text_for_nlp,
-                    has_text, review_created_at, fetched_at, batch_id
-                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    content_hash, has_text, review_created_at, fetched_at, batch_id
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 """,
                 clean_pg_rows,
             )
@@ -517,36 +559,39 @@ def process_bronze_to_silver_and_kafka(
                 filtered_pg_rows,
             )
     conn.commit()
-    producer.flush()
-    producer.close()
+    if producer:
+        producer.flush()
+        producer.close()
 
     total = len(rows)
     assert len(clean_pg_rows) + len(filtered_pg_rows) == total, "Bronze vs Silver count mismatch!"
 
-    print("\n=== RECONCILIATION BRONZE -> SILVER (POSTGRES + KAFKA) ===")
+    print("\n=== RECONCILIATION BRONZE -> SILVER ===")
     print(f"Total Bronze reviews : {total}")
-    print(f"Silver Clean (Anker) : {len(clean_pg_rows)} -> PG & Kafka [{TOPIC_SILVER_CLEAN}]")
+    print(f"Silver Clean (Anker) : {len(clean_pg_rows)}")
     print(f"  By 5 category_id   : {stats_category}")
-    print(f"Silver Filtered      : {len(filtered_pg_rows)} -> PG & Kafka [{TOPIC_SILVER_FILTERED}]")
+    print(f"Silver Filtered      : {len(filtered_pg_rows)}")
     print(f"  By filter_reason   : {stats_reason}")
     print("Reconciliation       : 100% MATCH (Clean + Filtered == Bronze)")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Load DI CSVs to PG Bronze, split Silver to PG + Kafka.")
+    parser = argparse.ArgumentParser(description="Load DI CSVs to PG Bronze, split clean Silver to PG (+ optional Kafka).")
     parser.add_argument("--dim-csv", required=True, type=Path)
     parser.add_argument("--reviews-csv", required=True, type=Path)
     parser.add_argument("--asin-map-csv", default=None, type=Path)
     parser.add_argument("--pg-dsn", default=os.getenv("POSTGRES_DSN", "postgresql://anker:anker@localhost:5436/anker_si"))
     parser.add_argument("--kafka-bootstrap", default=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"))
+    parser.add_argument("--skip-kafka", action="store_true", help="Chi ghi Silver vao PostgreSQL/Neon, khong day Kafka")
     args = parser.parse_args()
 
     asin_override = load_parent_asin_override(args.asin_map_csv)
+    kafka_bs = None if args.skip_kafka else args.kafka_bootstrap
     with psycopg.connect(args.pg_dsn) as conn:
         ensure_pg_schema(conn)
         n_dim, n_rev = load_bronze_to_postgres(conn, args.dim_csv, args.reviews_csv)
         print(f"Loaded Bronze to PostgreSQL: {n_dim} dim_product, {n_rev} prod_clean_review")
-        process_bronze_to_silver_and_kafka(conn, args.kafka_bootstrap, asin_override)
+        process_bronze_to_silver_and_kafka(conn, kafka_bs, asin_override)
 
 
 if __name__ == "__main__":
