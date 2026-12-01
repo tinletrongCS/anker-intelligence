@@ -11,12 +11,18 @@ Ngữ nghĩa giao nhận (at-least-once):
   dừng vòng lặp. Message được giao lại ở lần chạy sau.
 - Publish lỗi (exception từ transport): không commit, exception đi ra ngoài.
 - ``predictions=[]`` chỉ xuất hiện trong kết quả ``status=ok``: model trả JSON hợp lệ và không có aspect nào.
+
+Batch (``concurrency`` > 1): lấy tối đa N message ĐÃ SẴN (không chờ đủ N), gọi model đồng thời để vLLM batch
+chúng, rồi publish + commit THEO ĐÚNG THỨ TỰ poll. Gặp ``LLMTransientError`` ở message thứ k: các message trước
+k đã publish + commit, message k và mọi message sau nó không publish, không commit (giao lại lần sau).
 """
+
 # src/worker.py
 import json
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
@@ -54,6 +60,9 @@ class Transport(Protocol):
         """Chỉ trả về khi bản ghi đã được ghi chắc chắn (Kafka: producer ack). Lỗi thì ném exception."""
 
     def commit(self, message: Message) -> None: ...
+
+    # Tuỳ chọn: ``poll_ready()`` trả message đã có sẵn hoặc None NGAY (không chờ). Dùng để lấp batch mà không làm
+    # chậm message đang chờ. Transport không cài thì batch chỉ dùng ``poll()`` cho message đầu tiên của lô.
 
 
 def _utc_now() -> datetime:
@@ -134,27 +143,45 @@ def run_worker(
     max_messages: int | None = None,
     on_outcome: Callable[[Message, Outcome], None] | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    concurrency: int = 1,
 ) -> RunStats:
-    """Vòng lặp poll -> xử lý -> publish -> commit. Dừng khi hết message, đủ max_messages hoặc gặp lỗi tạm thời."""
+    """Vòng lặp poll -> xử lý -> publish -> commit. Dừng khi hết message, đủ max_messages hoặc gặp lỗi tạm thời.
+
+    ``concurrency`` = số request gửi đồng thời tới model (nên bằng ``max_num_seqs`` của vLLM)."""
+    if concurrency < 1:
+        raise ValueError("concurrency phải >= 1")
     stats = RunStats()
-    while max_messages is None or stats.consumed < max_messages:
-        message = transport.poll()
-        if message is None:
-            break
-        stats.consumed += 1
-        try:
-            outcome = handle_message(core, message, clock)
-        except LLMTransientError as exc:
-            stats.stopped_on_transient = f"{exc.__class__.__name__}: {exc}"[:ERROR_MESSAGE_MAX_CHARS]
-            break
-        transport.publish(outcome)  # exception -> không commit
-        if outcome.kind == "result":
-            stats.published_results += 1
-        else:
-            stats.published_dlq += 1
-        stats.by_status[outcome.status] += 1
-        if on_outcome is not None:
-            on_outcome(message, outcome)
-        transport.commit(message)
-        stats.committed += 1
+    poll_ready = getattr(transport, "poll_ready", None)
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        while max_messages is None or stats.consumed < max_messages:
+            room = concurrency if max_messages is None else min(concurrency, max_messages - stats.consumed)
+            first = transport.poll()
+            if first is None:
+                break
+            batch = [first]
+            while len(batch) < room and poll_ready is not None:
+                nxt = poll_ready()
+                if nxt is None:
+                    break
+                batch.append(nxt)
+            stats.consumed += len(batch)
+            futures = [pool.submit(handle_message, core, m, clock) for m in batch]
+            for message, future in zip(batch, futures, strict=True):
+                try:
+                    outcome = future.result()
+                except LLMTransientError as exc:
+                    stats.stopped_on_transient = f"{exc.__class__.__name__}: {exc}"[:ERROR_MESSAGE_MAX_CHARS]
+                    for f in futures:
+                        f.cancel()
+                    return stats
+                transport.publish(outcome)  # exception -> không commit message này và các message sau
+                if outcome.kind == "result":
+                    stats.published_results += 1
+                else:
+                    stats.published_dlq += 1
+                stats.by_status[outcome.status] += 1
+                if on_outcome is not None:
+                    on_outcome(message, outcome)
+                transport.commit(message)
+                stats.committed += 1
     return stats

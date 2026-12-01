@@ -16,8 +16,17 @@ def _flag(args: list[str], name: str) -> str:
     return args[args.index(name) + 1]
 
 
-def test_s1_baseline_args_from_conf():
+def test_production_conf_serves_the_e1_adapter_under_the_client_name():
     settings = load_settings(environ={})
+    args = vllm_serve_args(settings)
+    assert settings.serve.lora_adapter == AI_ROOT / "weights" / "absa_sft_v1"
+    assert _flag(args, "--served-model-name") == "qwen3.5-2b-base"
+    assert _flag(args, "--lora-modules") == f"qwen3.5-2b={settings.serve.lora_adapter}"
+    assert settings.llm.model == "qwen3.5-2b"
+
+
+def test_s1_baseline_args_from_conf():
+    settings = load_settings(environ={"ABSA_SERVE_LORA_ADAPTER": ""})
     args = vllm_serve_args(settings)
     assert args[0] == str(AI_ROOT / "weights" / "Qwen3.5-2B")
     assert _flag(args, "--served-model-name") == settings.llm.model
@@ -146,3 +155,69 @@ def test_serve_script_rejects_extra_arguments():
 def test_serve_script_refuses_unverified_weights(tmp_path):
     proc = _run_script({"ABSA_SERVE_MODEL_DIR": str(_fake_weights(tmp_path, all_verified=False))})
     assert proc.returncode != 0 and "chưa verify" in proc.stderr
+
+
+def test_kv_cache_memory_is_optional_and_passed_in_bytes(tmp_path):
+    from dataclasses import replace
+
+    from src.serving import vllm_serve_args
+    from src.settings import load_settings
+
+    settings = load_settings(environ={})
+    base = vllm_serve_args(replace(settings, serve=replace(settings.serve, kv_cache_memory_gib=None)))
+    assert "--kv-cache-memory" not in base
+    args = vllm_serve_args(replace(settings, serve=replace(settings.serve, kv_cache_memory_gib=0.25)))
+    assert args[args.index("--kv-cache-memory") + 1] == str(int(0.25 * 2**30))
+    env = load_settings(environ={"ABSA_SERVE_KV_CACHE_MEMORY_GIB": "0.5"})
+    assert env.serve.kv_cache_memory_gib == 0.5
+
+
+def _with_lora(tmp_path, sha=None):
+    from dataclasses import replace
+
+    from src.serving import adapter_sha256
+
+    adapter = tmp_path / "adapter"
+    adapter.mkdir()
+    (adapter / "adapter_config.json").write_text("{}")
+    (adapter / "adapter_model.safetensors").write_bytes(b"w")
+    settings = load_settings(environ={})
+    serve = replace(settings.serve, lora_adapter=adapter, lora_adapter_sha256=sha or adapter_sha256(adapter))
+    return replace(settings, serve=serve), adapter
+
+
+def test_production_lora_is_served_under_the_client_model_name(tmp_path):
+    settings, adapter = _with_lora(tmp_path)
+    args = vllm_serve_args(settings)
+    assert _flag(args, "--served-model-name") == settings.serve.base_served_model_name != settings.llm.model
+    assert "--enable-lora" in args and _flag(args, "--max-loras") == "1"
+    assert _flag(args, "--max-lora-rank") == str(settings.serve.lora_max_rank)
+    assert _flag(args, "--lora-modules") == f"{settings.llm.model}={adapter}"
+
+
+def test_empty_lora_adapter_env_serves_the_base_model_only():
+    settings = load_settings(environ={"ABSA_SERVE_LORA_ADAPTER": ""})
+    args = vllm_serve_args(settings)
+    assert settings.serve.lora_adapter is None and "--enable-lora" not in args
+    assert _flag(args, "--served-model-name") == settings.llm.model
+    assert load_settings(environ={"ABSA_SERVE_LORA_ADAPTER": "none"}).serve.lora_adapter is None
+
+
+def test_lora_adapter_hash_must_match_conf(tmp_path):
+    from src.serving import check_lora_adapter
+
+    settings, _ = _with_lora(tmp_path)
+    check_lora_adapter(settings)
+    (tmp_path / "x").mkdir()
+    bad, _ = _with_lora(tmp_path / "x", sha="0" * 64)
+    with pytest.raises(WeightsError, match="sha256"):
+        check_lora_adapter(bad)
+
+
+def test_lora_needs_a_pinned_hash_and_a_distinct_base_name(tmp_path):
+    adapter = tmp_path / "a"
+    adapter.mkdir()
+    with pytest.raises(SettingsError, match="lora_adapter_sha256"):
+        load_settings(environ={"ABSA_SERVE_LORA_ADAPTER": str(adapter), "ABSA_SERVE_LORA_ADAPTER_SHA256": ""})
+    with pytest.raises(SettingsError, match="base_served_model_name"):
+        load_settings(environ={"ABSA_SERVE_BASE_SERVED_MODEL_NAME": load_settings(environ={}).llm.model})

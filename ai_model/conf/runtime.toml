@@ -43,3 +43,12 @@ enforce_eager = true             # S1: tắt CUDA Graph; S2 thử false
 quantization = "none"            # F2: fp8_per_tensor; F3: bitsandbytes (cần plugin, chưa duyệt)
 language_model_only = true       # khóa: text-only
 enable_thinking = false          # khóa: non-thinking
+
+# Model production = E1 (AI-SFT-02: Qwen3.5-2B + LoRA absa_sft_v1, chọn ở step 500 trên validation).
+# vLLM phục vụ adapter dưới tên llm.model ("qwen3.5-2b") nên worker, Kafka, DB, backend không đổi gì;
+# prediction_set.id giữ nguyên để không phải đăng ký set mới (từ 2026-12-01 id này chạy E1).
+# Quay về E0: lora_adapter = "" (hoặc env ABSA_SERVE_LORA_ADAPTER=""). eval/zero_shot.py luôn tắt mục này.
+lora_adapter = "weights/absa_sft_v1"  # copy của outputs/absa_sft_v1/E1_artifacts/E1_full/selected_adapter
+lora_adapter_sha256 = "1fd5d147c41d59c6a6632e913faa9312dd0c0aa05b15f87bdbf5bdd814ee988e"
+lora_max_rank = 16
+base_served_model_name = "qwen3.5-2b-base"

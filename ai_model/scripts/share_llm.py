@@ -41,6 +41,12 @@ from src.llm_client import ChatClient
 from src.settings import AI_ROOT, load_settings
 
 NGROK_API = "http://127.0.0.1:4040/api/tunnels"
+# Serving profile for shared/production use (benchmark 2026-12-01, RTX 4050 6 GB, 100 val reviews through the worker):
+# max_num_seqs=1: 0.09 rev/s; max_num_seqs=4 + fixed 0.25 GiB KV cache + worker --concurrency 4: 0.44 rev/s (x4.9),
+# 95/100 outputs identical to sequential decoding. A fixed KV size keeps vLLM under physical VRAM (WSL/Windows spills
+# to system RAM otherwise). CUDA graphs need nvcc (not installed) -> eager. runtime.toml keeps the frozen E0 profile.
+SHARE_SERVE_ENV = {"ABSA_SERVE_MAX_NUM_SEQS": "4", "ABSA_SERVE_KV_CACHE_MEMORY_GIB": "0.25"}
+WORKER_CONCURRENCY = 4
 SAMPLE = "Charges my phone really fast, but the cable started fraying after two weeks."
 
 
@@ -135,7 +141,8 @@ def main(argv: list[str] | None = None) -> int:
             print("the running vLLM is unprotected, uses another key or another model -> restarting it with a key")
             stop_vllm(port)
     if not reused:
-        server = ServerProcess(log_dir / "server.log", {**os.environ, "VLLM_API_KEY": key})
+        serve_env = {**SHARE_SERVE_ENV, **os.environ, "VLLM_API_KEY": key}  # explicit ABSA_SERVE_* env wins
+        server = ServerProcess(log_dir / "server.log", serve_env)
         server.start()
         print(f"starting vLLM (E0, {settings.prediction_set.model_name}) ... log: {log_dir / 'server.log'}")
         if not server.wait_ready(local.health, args.startup_timeout)[0]:
@@ -165,8 +172,9 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "\nShare with teammates (keep the key private):\n"
             f"  ABSA_LLM_BASE_URL={url}\n  ABSA_LLM_API_KEY={key}\n  ABSA_LLM_MODEL={settings.llm.model}\n"
+            f"  worker: --concurrency {WORKER_CONCURRENCY}\n"
             f"Prediction set: {settings.prediction_set.prediction_set_id} (zero-shot E0, unchanged runtime.toml)\n"
-            "Note: max_num_seqs=1 -> requests are processed one at a time.\nCtrl+C stops ngrok and vLLM."
+            f"Server batches up to {SHARE_SERVE_ENV['ABSA_SERVE_MAX_NUM_SEQS']} requests.\nCtrl+C stops ngrok and vLLM."
         )
         while tunnel.poll() is None and (server.proc.poll() is None if server else local.health()):
             time.sleep(5)
