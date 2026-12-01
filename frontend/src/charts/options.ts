@@ -82,7 +82,7 @@ const base = {
 type AxisParam = { dataIndex: number; seriesName: string; color: string; value: number | null; name: string };
 
 /** Biểu đồ thanh ngang ("Row chart" của Metabase). */
-export function rowChart(rows: { label: string; value: number; detail?: string }[], valueName: string): ChartOption {
+export function rowChart(rows: { label: string; value: number; detail?: string; endLabel?: string }[], valueName: string): ChartOption {
   return {
     ...base,
     tooltip: {
@@ -96,14 +96,14 @@ export function rowChart(rows: { label: string; value: number; detail?: string }
         );
       },
     },
-    grid: { left: 8, right: 40, top: 4, bottom: 4, containLabel: true },
+    grid: { left: 8, right: rows.some((r) => r.endLabel) ? 145 : 40, top: 4, bottom: 4, containLabel: true },
     xAxis: valueAxis(),
     yAxis: { ...categoryAxis(rows.map((r) => r.label)), inverse: true },
     series: [
       {
         type: 'bar',
         name: valueName,
-        data: rows.map((r) => r.value),
+        data: rows.map((r) => r.endLabel ? { value: r.value, label: { formatter: r.endLabel } } : r.value),
         barMaxWidth: 26,
         itemStyle: { color: COLORS.brand },
         emphasis: { itemStyle: { color: '#3b75a8' } },
