@@ -1,0 +1,125 @@
+services:
+  # ===========================================================================
+  # 1. Apache Kafka (KRaft Mode - Không cần Zookeeper)
+  # ===========================================================================
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: bigdata-kafka-kraft
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 15s
+
+  # ===========================================================================
+  # 2. Kafka Topic Initializer (khớp anker-intelligence R1 + DI cleaned)
+  # ===========================================================================
+  kafka-init:
+    image: apache/kafka:3.8.0
+    container_name: bigdata-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        echo 'Creating Kafka topics (anker-intelligence + DI cleaned)...'
+        BS=kafka:29092
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic reviews.raw.v1 --partitions 6 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic reviews.cleaned.v1 --partitions 6 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic pipeline.dlq.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=2592000000 --config compression.type=gzip
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic absa.requests.live.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic absa.requests.bulk.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic absa.results.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic silver.anker.reviews.clean.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --create --if-not-exists \
+          --topic silver.anker.reviews.filtered.v1 --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 --config compression.type=lz4
+
+        echo 'Topics created successfully:'
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server $$BS --list
+    restart: "no"
+
+  # ===========================================================================
+  # 3. Kafka UI (Giao diện Web xem topic, message & consumer lag khi demo)
+  # ===========================================================================
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: bigdata-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: anker-intelligence-kraft
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      DYNAMIC_CONFIG_ENABLED: "true"
+
+  # ===========================================================================
+  # 4. PostgreSQL 16 (Silver Database + Auto-Init Schema)
+  # ===========================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: bigdata-postgres
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bigdata_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bigdata_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-amazon_reviews_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/init_schema.sql:/docker-entrypoint-initdb.d/01_init_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bigdata_user} -d ${POSTGRES_DB:-amazon_reviews_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kafka_data:
+  postgres_data:

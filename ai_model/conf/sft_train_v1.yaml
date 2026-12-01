@@ -1,0 +1,73 @@
+# AI-SFT-02: LoRA SFT of the official Qwen3.5-2B on the frozen AI-SFT-01 dataset (E1).
+# Read by training/*.py and eval/sft_metrics.py. Paths are relative to ai_model/ (or to the Colab bundle root).
+# The adapter is the only scientific variable between E0 and E1: prompt, taxonomy, preprocessing, decoding
+# and validator are the canonical ones in src/ and are imported, never copied.
+
+experiment: E1
+prediction_set_id: qwen35_2b_absa_sft_v1_prompt_v1_taxonomy_v2   # evaluation only; runtime.toml is untouched
+
+base_model:
+  repo_id: Qwen/Qwen3.5-2B
+  revision: 15852e8c16360a2fea060d615a32b45270f8a8fc   # = runtime.toml prediction_set.model_name
+  dtype: bfloat16
+  attn_implementation: sdpa
+
+dataset:
+  dir: data/absa_sft_v1          # local; the Colab bundle has data/ with train/val only
+  max_chars: 1500                # = core.max_chars (prepare_text)
+  expected_sha256:               # full hashes of the final post-PATCH2 artifacts (AI-SFT-01 report, section L)
+    candidate_preview.csv: 5a58db5207cde4aeebf9c480040c7f0214ad72f52e1e34ea893c43e6af0862d9
+    split_manifest.json: 6ba1d910b004c46a7d5ab849796cc7c5d12a8a682ae46bec5e27c4045a04290f
+    train_teacher.jsonl: 64fe4f3100905485148960d1ab7bee859c866f1a67149c10eddff0017f6bab0d
+    val_teacher.jsonl: 81490ac228632754603aef89d59ed9ecfeebcf09092dc3b3dcaa862ec7924e6f
+    test_teacher_proxy.jsonl: 3cc5388372544ed8d46aa3bc2b23a63577f4da1f072964c874ecb1c961bec1cb
+    zero_shot_val.jsonl: bfff1af2a095a18e664f0697ad905f8677a4a34a34ac2df4dbad00a4b5b9659e
+    zero_shot_test_frozen.jsonl: faff17a33f99a769989dc025bd0708981fa8b5805fa77dd374aa74e5cabc863f
+    human_test_locked.jsonl: 5e22530995be3eb14851d90212959f040f9016217c19175371b8f1de90a120fe
+    train_human.jsonl: 66ed0f415f078f5aeb2e9b1d28278c92de9b9d14bb6019ef429b22743a6961ec
+  expected_counts: {train: 4000, val: 500, train_teacher_pseudo: 3960, train_human_reviewed: 40}
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  # Language-model linear layers only (24 decoder layers: 18 Gated DeltaNet + 6 full attention, and all MLPs).
+  # Vision encoder (model.visual.*), merger and lm_head (tied to embeddings) are never adapted.
+  target_regex: '^model\.language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|linear_attn\.(in_proj_qkv|in_proj_z|in_proj_b|in_proj_a|out_proj)|mlp\.(gate_proj|up_proj|down_proj))$'
+  expected_target_modules: 186   # 6x4 attention + 18x5 linear attention + 24x3 MLP
+
+training:
+  seed: 42
+  epochs: 2
+  learning_rate: 1.0e-4
+  per_device_batch_size: 2           # smoke on A100: batch 4 hit allocator OOM retries (fp32 logits 4x1250x248k ~5 GB)
+  gradient_accumulation_steps: 8     # effective batch stays 16 -> 250 optimizer steps per epoch, 500 in total
+  eval_batch_size: 4
+  max_seq_len: 1536                  # examples longer than this are an error, never truncated or dropped
+  gradient_checkpointing: true
+  packing: false
+  lr_scheduler: cosine
+  warmup_ratio: 0.03
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  logging_steps: 5
+  eval_loss_steps: 125               # validation loss (supporting info only), aligned with checkpoints
+  save_steps: 125                    # adapter checkpoints at 0.5 / 1.0 / 1.5 / 2.0 epochs -> selection candidates
+
+smoke:
+  max_steps: 30                      # real optimizer steps on training-only examples
+  generate_examples: 8               # train examples generated after reload (prompt only)
+  min_valid_generations: 6           # canonical validator status ok
+
+selection:
+  metric: joint_f1                   # validation Joint Aspect-Sentiment micro-F1 vs teacher proxy labels
+  max_new_tokens: 384                # = core.max_tokens
+  batch_size: 32
+
+dependencies:                        # written to the Colab bundle as requirements-colab.txt
+  - transformers==5.19.0
+  - peft>=0.17          # verified in the smoke gate (transformers 5.x)
+  - accelerate>=1.10
+  - pydantic>=2.9,<3
+  - pyyaml>=6,<7
+  - safetensors>=0.5
