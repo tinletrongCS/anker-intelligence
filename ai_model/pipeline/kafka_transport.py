@@ -131,6 +131,11 @@ class InMemoryWorkerTransport:
             return None
         return Message(key=msg.key, value=msg.value, ref=msg)
 
+    def poll_ready(self) -> Message | None:
+        """Message đã fetch sẵn (hoặc fetch không chờ), None ngay nếu chưa có: lấp batch mà không trễ."""
+        msg = self.consumer.poll_one(timeout_ms=0)
+        return None if msg is None else Message(key=msg.key, value=msg.value, ref=msg)
+
     def publish(self, outcome: Outcome) -> None:
         topic = self.result_topic if outcome.kind == "result" else self.dlq_topic
         self.producer.send(topic, outcome.key, outcome.value)
@@ -315,6 +320,9 @@ class JsonlRequestTransport:
         idx, key, value = self._items[self._pos]
         self._pos += 1
         return Message(key=key, value=value, ref=idx)
+
+    def poll_ready(self) -> Message | None:
+        return self.poll()  # file: next line is always ready
 
     def publish(self, outcome: Outcome) -> None:
         name = "results.jsonl" if outcome.kind == "result" else "dlq.jsonl"

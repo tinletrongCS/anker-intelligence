@@ -204,6 +204,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out-dir", default=None, help="Thư mục output JSONL (bắt buộc khi --mode jsonl)")
 
     parser.add_argument("--max-messages", type=int, default=None)
+    parser.add_argument(
+        "--concurrency", type=int, default=1, help="Số request gửi đồng thời tới model (= max_num_seqs của vLLM)"
+    )
     parser.add_argument("--daemon", action="store_true", help="Poll liên tục tới khi Ctrl+C hoặc gặp LLMTransientError")
     parser.add_argument("--poll-timeout-ms", type=int, default=1000)
     parser.add_argument("--max-empty-polls", type=int, default=3)
@@ -235,12 +238,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "jsonl":
             assert out_dir is not None
             transport = JsonlRequestTransport(Path(args.input_jsonl), out_dir)
-            stats = run_worker(core, transport, max_messages=args.max_messages)
+            stats = run_worker(core, transport, max_messages=args.max_messages, concurrency=args.concurrency)
         else:
             topics = tuple(t.strip() for t in args.request_topics.split(",") if t.strip())
             if not topics:
                 raise ValueError("--request-topics không được rỗng")
-            consumer = KafkaConsumerClient(args.kafka_bootstrap, topics=topics, group_id=args.group_id)
+            consumer = KafkaConsumerClient(
+                args.kafka_bootstrap, topics=topics, group_id=args.group_id, max_poll_records=max(1, args.concurrency)
+            )
             producer = KafkaProducerClient(args.kafka_bootstrap)
             transport = KafkaWorkerTransport(
                 consumer,
@@ -250,11 +255,12 @@ def main(argv: list[str] | None = None) -> int:
                 poll_timeout_ms=args.poll_timeout_ms,
                 max_empty_polls=None if args.daemon else args.max_empty_polls,
             )
-            stats = run_worker(core, transport, max_messages=args.max_messages)
+            stats = run_worker(core, transport, max_messages=args.max_messages, concurrency=args.concurrency)
 
         summary = {
             "mode": args.mode,
             "backend": args.backend,
+            "concurrency": args.concurrency,
             "llm_target": env.get("ABSA_LLM_TARGET"),
             "llm_base_url": settings.llm.base_url if args.backend == "vllm" else None,
             "prediction_set_id": ps_id,

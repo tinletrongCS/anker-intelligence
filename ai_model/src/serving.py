@@ -2,6 +2,7 @@
 
 Không import vllm. scripts/serve_vllm.sh gọi:  python -m src.serving --print0
 """
+
 # src/serving.py
 import argparse
 import json
@@ -71,6 +72,8 @@ def vllm_serve_args(settings: Settings) -> list[str]:
         "--cpu-offload-gb",
         "0",
     ]
+    if serve.kv_cache_memory_gib is not None:
+        args += ["--kv-cache-memory", str(int(serve.kv_cache_memory_gib * 2**30))]
     if serve.quantization != "none":
         args += ["--quantization", serve.quantization]
     return args

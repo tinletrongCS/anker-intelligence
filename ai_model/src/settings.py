@@ -6,6 +6,7 @@ Ghi đè bằng biến môi trường:
   Hai khóa cố định text-only và non-thinking KHÔNG ghi đè được.
 Version (prediction_set, prompt, taxonomy) chỉ đổi bằng file, để không có hai nguồn version mâu thuẫn.
 """
+
 # src/settings.py
 import os
 import tomllib
@@ -77,6 +78,9 @@ class _Serve(_Section):
     quantization: Literal["none", "fp8", "fp8_per_tensor", "bitsandbytes"]
     language_model_only: Literal[True]  # text-only: không load vision encoder
     enable_thinking: Literal[False]  # non-thinking
+    # Cố định dung lượng KV cache (GiB) thay cho phần dư của gpu_memory_utilization. Trên GPU 6 GB dưới WSL/Windows,
+    # để vLLM tự chiếm phần dư có thể vượt VRAM vật lý -> driver đẩy sang RAM hệ thống, chậm hàng chục lần.
+    kv_cache_memory_gib: float | None = Field(default=None, gt=0, le=8)
 
 
 class _RuntimeFile(_Section):
@@ -119,6 +123,7 @@ class ServeConfig:
     quantization: str
     language_model_only: bool
     enable_thinking: bool
+    kv_cache_memory_gib: float | None = None
 
 
 @dataclass(frozen=True)

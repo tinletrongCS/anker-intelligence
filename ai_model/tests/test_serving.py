@@ -146,3 +146,18 @@ def test_serve_script_rejects_extra_arguments():
 def test_serve_script_refuses_unverified_weights(tmp_path):
     proc = _run_script({"ABSA_SERVE_MODEL_DIR": str(_fake_weights(tmp_path, all_verified=False))})
     assert proc.returncode != 0 and "chưa verify" in proc.stderr
+
+
+def test_kv_cache_memory_is_optional_and_passed_in_bytes(tmp_path):
+    from dataclasses import replace
+
+    from src.serving import vllm_serve_args
+    from src.settings import load_settings
+
+    settings = load_settings(environ={})
+    base = vllm_serve_args(replace(settings, serve=replace(settings.serve, kv_cache_memory_gib=None)))
+    assert "--kv-cache-memory" not in base
+    args = vllm_serve_args(replace(settings, serve=replace(settings.serve, kv_cache_memory_gib=0.25)))
+    assert args[args.index("--kv-cache-memory") + 1] == str(int(0.25 * 2**30))
+    env = load_settings(environ={"ABSA_SERVE_KV_CACHE_MEMORY_GIB": "0.5"})
+    assert env.serve.kv_cache_memory_gib == 0.5

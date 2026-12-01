@@ -146,3 +146,91 @@ def test_valid_empty_prediction_is_ok(taxonomy, request_payload):
         [],
         None,
     )
+
+
+# ---------------------------------------------------------------- batch / concurrency
+
+
+class _ListTransport:
+    def __init__(self, messages, ready=True):
+        self.queue = list(messages)
+        self.published, self.committed = [], []
+        if ready:
+            self.poll_ready = self.poll
+
+    def poll(self):
+        return self.queue.pop(0) if self.queue else None
+
+    def publish(self, outcome):
+        self.published.append(outcome)
+
+    def commit(self, message):
+        self.committed.append(message.ref)
+
+
+class _SlowBackend:
+    """Sleeps per call; fails transiently for texts containing FAIL."""
+
+    def __init__(self, delay=0.2):
+        self.delay = delay
+        self.active = self.peak = 0
+        import threading
+
+        self.lock = threading.Lock()
+
+    def complete(self, messages, response_format, max_tokens):
+        import time as _t
+
+        from src.llm_client import Completion
+
+        with self.lock:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+        try:
+            _t.sleep(self.delay)
+            if "FAIL" in messages[-1]["content"]:
+                raise LLMTransientError("server down")
+            return Completion('{"predictions": []}', "stop", "m", 1, 1, self.delay, 1)
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
+def _msgs(request_payload, n, fail_at=None):
+    out = []
+    for i in range(n):
+        p = dict(request_payload, review_key=f"k{i}", text="FAIL here" if i == fail_at else f"Sạc tốt {i}")
+        out.append(Message(key=f"k{i}", value=json.dumps(p).encode(), ref=i))
+    return out
+
+
+def test_batch_runs_requests_concurrently_and_commits_in_order(taxonomy, request_payload):
+    import time as _t
+
+    backend = _SlowBackend(0.2)
+    core = AbsaCore(taxonomy, backend, TEST_CORE)
+    t = _ListTransport(_msgs(request_payload, 8))
+    started = _t.perf_counter()
+    stats = run_worker(core, t, concurrency=4)
+    elapsed = _t.perf_counter() - started
+    assert stats.committed == 8 and t.committed == list(range(8))
+    assert [json.loads(o.value)["review_key"] for o in t.published] == [f"k{i}" for i in range(8)]
+    assert backend.peak == 4 and elapsed < 0.2 * 8 * 0.6  # really concurrent
+
+
+def test_batch_transient_error_commits_only_messages_before_it(taxonomy, request_payload):
+    core = AbsaCore(taxonomy, _SlowBackend(0.01), TEST_CORE)
+    t = _ListTransport(_msgs(request_payload, 6, fail_at=2))
+    stats = run_worker(core, t, concurrency=4)
+    assert t.committed == [0, 1] and len(t.published) == 2
+    assert stats.stopped_on_transient and stats.committed == 2
+
+
+def test_batch_respects_max_messages_and_transport_without_poll_ready(taxonomy, request_payload):
+    core = AbsaCore(taxonomy, _SlowBackend(0.0), TEST_CORE)
+    t = _ListTransport(_msgs(request_payload, 10))
+    assert run_worker(core, t, concurrency=4, max_messages=5).committed == 5
+    t2 = _ListTransport(_msgs(request_payload, 3), ready=False)  # falls back to one-by-one batches
+    assert run_worker(core, t2, concurrency=4).committed == 3 and t2.committed == [0, 1, 2]
+    with pytest.raises(ValueError):
+        run_worker(core, _ListTransport([]), concurrency=0)
