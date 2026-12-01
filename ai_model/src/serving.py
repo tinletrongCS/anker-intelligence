@@ -5,8 +5,10 @@ Không import vllm. scripts/serve_vllm.sh gọi:  python -m src.serving --print0
 
 # src/serving.py
 import argparse
+import hashlib
 import json
 import sys
+from pathlib import Path
 from urllib.parse import urlparse
 
 from .settings import Settings, SettingsError, load_settings
@@ -37,7 +39,29 @@ def check_weights(settings: Settings) -> dict:
         path = model_dir / entry["path"]
         if not path.is_file() or path.stat().st_size != entry["size"]:
             raise WeightsError(f"{entry['path']} thiếu hoặc sai kích thước so với manifest")
+    check_lora_adapter(settings)
     return manifest
+
+
+def check_lora_adapter(settings: Settings) -> None:
+    """Adapter production (nếu có) phải đúng sha256 ghi trong conf."""
+    if settings.serve.lora_adapter is None:
+        return
+    sha = adapter_sha256(settings.serve.lora_adapter)
+    if sha != settings.serve.lora_adapter_sha256:
+        raise WeightsError(f"adapter {settings.serve.lora_adapter} có sha256 {sha[:12]}…, conf yêu cầu "
+                           f"{settings.serve.lora_adapter_sha256[:12]}…")  # fmt: skip
+
+
+def adapter_sha256(adapter_dir: Path) -> str:
+    """Định danh adapter: sha256 trên các file adapter_* (config + weights), giống training/lora.py."""
+    files = sorted(Path(adapter_dir).glob("adapter_*"))
+    if not files:
+        raise WeightsError(f"không có file adapter_* trong {adapter_dir}")
+    digest = hashlib.sha256()
+    for f in files:
+        digest.update(f.name.encode() + b"\0" + f.read_bytes())
+    return digest.hexdigest()
 
 
 def vllm_serve_args(settings: Settings) -> list[str]:
@@ -45,10 +69,11 @@ def vllm_serve_args(settings: Settings) -> list[str]:
     url = urlparse(settings.llm.base_url)
     if url.hostname in LOCAL_HOSTS and url.port not in (None, serve.port):
         raise SettingsError(f"llm.base_url dùng cổng {url.port} nhưng serve.port = {serve.port}")
+    lora = serve.lora_adapter
     args = [
         str(serve.model_dir),
         "--served-model-name",
-        settings.llm.model,
+        serve.base_served_model_name if lora else settings.llm.model,
         "--host",
         serve.host,
         "--port",
@@ -76,6 +101,9 @@ def vllm_serve_args(settings: Settings) -> list[str]:
         args += ["--kv-cache-memory", str(int(serve.kv_cache_memory_gib * 2**30))]
     if serve.quantization != "none":
         args += ["--quantization", serve.quantization]
+    if lora:  # adapter được phục vụ dưới đúng tên client đang gọi (llm.model)
+        args += ["--enable-lora", "--max-loras", "1", "--max-lora-rank", str(serve.lora_max_rank),
+                 "--lora-modules", f"{settings.llm.model}={lora}"]  # fmt: skip
     return args
 
 

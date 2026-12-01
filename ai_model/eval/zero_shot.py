@@ -294,7 +294,8 @@ def run(args: argparse.Namespace) -> dict:
     keys = set(Path(args.keys_file).read_text(encoding="utf-8").split()) if args.keys_file else None
     plan = {p: phase_rows(rows, p, seed, keys) for p in phases}
 
-    env = {**os.environ}
+    # E0/E1 luôn dựng từ model gốc; adapter production trong runtime.toml bị tắt ở đây (E1 tự thêm --lora-adapter).
+    env = {**os.environ, "ABSA_SERVE_LORA_ADAPTER": ""}
     settings = load_settings(environ=env)
     weights = check_weights(settings)
     serve_args = vllm_serve_args(settings)

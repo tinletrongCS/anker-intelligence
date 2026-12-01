@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .contracts import Identifier
 from .core import CoreConfig
@@ -81,6 +81,17 @@ class _Serve(_Section):
     # Cố định dung lượng KV cache (GiB) thay cho phần dư của gpu_memory_utilization. Trên GPU 6 GB dưới WSL/Windows,
     # để vLLM tự chiếm phần dư có thể vượt VRAM vật lý -> driver đẩy sang RAM hệ thống, chậm hàng chục lần.
     kv_cache_memory_gib: float | None = Field(default=None, gt=0, le=8)
+    # Adapter LoRA phục vụ production (AI-SFT-02 E1). Khi đặt: vLLM phục vụ adapter dưới tên llm.model và model gốc
+    # dưới base_served_model_name, nên mọi client vẫn gọi đúng tên cũ. Rỗng / "none" = chỉ model gốc (E0).
+    lora_adapter: str | None = None
+    lora_adapter_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    lora_max_rank: int = Field(default=16, ge=1, le=256)
+    base_served_model_name: str = Field(default="qwen3.5-2b-base", min_length=1)
+
+    @field_validator("lora_adapter", "lora_adapter_sha256", mode="before")
+    @classmethod
+    def _empty_adapter_is_none(cls, value):
+        return None if value is None or str(value).strip().lower() in ("", "none") else value
 
 
 class _RuntimeFile(_Section):
@@ -124,6 +135,10 @@ class ServeConfig:
     language_model_only: bool
     enable_thinking: bool
     kv_cache_memory_gib: float | None = None
+    lora_adapter: Path | None = None
+    lora_adapter_sha256: str | None = None
+    lora_max_rank: int = 16
+    base_served_model_name: str = "qwen3.5-2b-base"
 
 
 @dataclass(frozen=True)
@@ -182,7 +197,15 @@ def load_settings(path: Path | str | None = None, environ: Mapping[str, str] | N
     if serve.max_num_batched_tokens < serve.max_model_len:
         raise SettingsError("serve.max_num_batched_tokens phải >= serve.max_model_len")
 
-    model_dir = Path(serve.model_dir)
+    if serve.lora_adapter is not None:
+        if serve.lora_adapter_sha256 is None:
+            raise SettingsError("serve.lora_adapter cần serve.lora_adapter_sha256 để biết đang phục vụ adapter nào")
+        if serve.base_served_model_name == parsed.llm.model:
+            raise SettingsError("serve.base_served_model_name phải khác llm.model (llm.model là tên của adapter)")
+
+    def _resolve(p: str) -> Path:
+        return Path(p) if Path(p).is_absolute() else AI_ROOT / p
+
     return Settings(
         source=source,
         prediction_set=PredictionSetInfo(ps.id, ps.model_name, ps.prompt_version, ps.taxonomy_version),
@@ -190,6 +213,10 @@ def load_settings(path: Path | str | None = None, environ: Mapping[str, str] | N
         llm=LLMConfig(**parsed.llm.model_dump()),
         core=CoreConfig(prediction_set_id=ps.id, **parsed.core.model_dump()),
         serve=ServeConfig(
-            **{**serve.model_dump(), "model_dir": model_dir if model_dir.is_absolute() else AI_ROOT / model_dir}
+            **{
+                **serve.model_dump(),
+                "model_dir": _resolve(serve.model_dir),
+                "lora_adapter": _resolve(serve.lora_adapter) if serve.lora_adapter else None,
+            }
         ),
     )
