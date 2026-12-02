@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Backfill: vw_prod_cleaned_reviews → de_lakehouse.silver_reviews_clean (SQL-side).
+Backfill: silver_vw_prod_cleaned_reviews → public.silver_reviews_clean (SQL-side).
 
   python src/promote_fact_to_silver.py
   python src/promote_fact_to_silver.py --publish-kafka
@@ -30,7 +30,7 @@ from common_config import (
 
 
 PROMOTE_SQL = """
-INSERT INTO de_lakehouse.silver_reviews_clean (
+INSERT INTO public.silver_reviews_clean (
     review_key, event_id, product_key, parent_asin, asin,
     brand_normalized, category_id, raw_product_category, product_title,
     rating, review_title_clean, review_text_clean, full_text_for_nlp,
@@ -70,8 +70,8 @@ SELECT
         THEN 'live'
         ELSE 'backfill'
     END AS ingest_mode
-FROM fact_cleaned_reviews r
-JOIN dim_products p ON p.parent_asin = r.parent_asin
+FROM silver_fact_cleaned_reviews r
+JOIN de_lakehouse.bronze_dim_products p ON p.parent_asin = r.parent_asin
 WHERE r.is_test = FALSE
   AND p.brand_normalized = 'Anker'
   AND p.is_official_store = TRUE
@@ -107,7 +107,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     conn = psycopg2.connect(**PgConfig().to_psycopg_kwargs())
     ensure_handoff_schema(conn)
 
-    logger.info("Promoting vw_prod_cleaned_reviews → silver_reviews_clean (SQL)...")
+    logger.info("Promoting silver_vw_prod_cleaned_reviews → silver_reviews_clean (SQL)...")
     with conn.cursor() as cur:
         cur.execute(PROMOTE_SQL)
         promoted = cur.rowcount
@@ -115,26 +115,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     logger.info("Upsert xong (rowcount≈%s).", promoted)
 
     with conn.cursor() as cur:
-        cur.execute("SELECT COUNT(*) FROM de_lakehouse.silver_reviews_clean")
+        cur.execute("SELECT COUNT(*) FROM public.silver_reviews_clean")
         total = int(cur.fetchone()[0])
         cur.execute(
             """
-            SELECT analysis_status, COUNT(*)
-            FROM de_lakehouse.vw_silver_reviews_for_gold
+            SELECT CASE WHEN has_text THEN 'has_text (-> AI)' ELSE 'no_text' END, COUNT(*)
+            FROM public.silver_reviews_clean
             GROUP BY 1 ORDER BY 2 DESC
             """
         )
         status_rows = cur.fetchall()
 
     print(f"\nSilver clean rows: {total:,}")
-    print("Join status (clean ⟕ absa):")
+    print("Text status (kết quả AI nằm ở public.absa_prediction):")
     for status, cnt in status_rows:
         print(f"  - {str(status):<16} {int(cnt):>8,}")
 
     if args.publish_kafka:
         logger.info("Publishing Kafka silver_clean + absa.requests...")
         producer = Producer({"bootstrap.servers": args.bootstrap_servers, "acks": "all", "linger.ms": 20})
-        sql = "SELECT * FROM de_lakehouse.silver_reviews_clean ORDER BY review_key"
+        sql = "SELECT * FROM public.silver_reviews_clean ORDER BY review_key"
         if args.kafka_limit:
             sql += f" LIMIT {int(args.kafka_limit)}"
         sent = 0

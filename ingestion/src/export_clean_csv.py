@@ -111,7 +111,7 @@ def export_reviews_with_clean_text(conn: Any, out_path: Path) -> int:
     col_sql = ", ".join(columns)
     query = f"""
         SELECT {col_sql}
-        FROM vw_prod_cleaned_reviews
+        FROM silver_vw_prod_cleaned_reviews
         ORDER BY review_timestamp_utc ASC
     """
     written = 0
@@ -160,14 +160,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ensure_handoff_schema(conn)
         prod_rows = export_query_to_csv(
             conn,
-            "SELECT * FROM dim_products ORDER BY parent_asin ASC",
+            "SELECT * FROM de_lakehouse.bronze_dim_products ORDER BY parent_asin ASC",
             products_csv,
         )
         map_rows = export_query_to_csv(
             conn,
             """
             SELECT parent_asin, category_id
-            FROM dim_products
+            FROM de_lakehouse.bronze_dim_products
             WHERE brand_normalized = 'Anker'
               AND is_official_store = TRUE
               AND category_id IN (
@@ -183,7 +183,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             cur.execute(
                 """
                 SELECT category_id, COUNT(*)
-                FROM vw_prod_cleaned_reviews
+                FROM silver_vw_prod_cleaned_reviews
                 GROUP BY category_id
                 ORDER BY category_id
                 """

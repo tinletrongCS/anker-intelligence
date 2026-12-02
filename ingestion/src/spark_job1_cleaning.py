@@ -11,7 +11,7 @@ Luồng khớp slide + contract anker-intelligence:
     -> deduplicate               review_id + watermark(ingest_timestamp)
     -> category mapping          taxonomy v2 — 5 ngành
     -> revision detection        content_hash = md5(text)
-    -> Silver clean              de_lakehouse.silver_reviews_clean
+    -> Silver clean              public.silver_reviews_clean
                                  + silver.anker.reviews.clean.v1
     -> ABSA queue (has_text)     absa.requests.bulk.v1 / live.v1
 
@@ -25,6 +25,12 @@ Chạy Kafka (Structured Streaming):
       --trigger availableNow
 
 Chạy liên tục: bỏ --trigger (mặc định processingTime=10s qua --processing-time).
+
+Bronze trên Postgres (de_lakehouse.bronze_raw_reviews, vd. Neon) -> Silver (chạy hết rồi dừng):
+  BRONZE_DSN=<neon> python src/spark_job1_cleaning.py --source bronze-pg --products-source pg \
+      --sink pg --replace
+  (--silver-dsn / SILVER_DSN mặc định = BRONZE_DSN; --sink pg chỉ ghi silver_reviews_clean/filtered,
+   không ghi bảng vận hành, không đẩy Kafka; --replace = thay toàn bộ Silver trong 1 transaction.)
 
 Smoke test không cần Kafka/PG (Spark batch trên JSONL, ghi JSONL ra đĩa):
   python src/spark_job1_cleaning.py --source file \
@@ -49,6 +55,7 @@ from common_config import (  # noqa: E402
     TOPIC_DLQ,
     TOPIC_RAW,
     ensure_handoff_schema,
+    ensure_silver_schema,
     setup_logger,
 )
 from spark_cleaning import (  # noqa: E402
@@ -68,8 +75,16 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         description="Spark Job 1 Structured Streaming cleaning (thay cleaning_consumer).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--source", choices=["kafka", "file"], default="kafka")
+    p.add_argument("--source", choices=["kafka", "file", "bronze-pg"], default="kafka")
     p.add_argument("--input", type=Path, default=None, help="JSONL raw khi --source file.")
+    p.add_argument(
+        "--bronze-dsn", default=os.getenv("BRONZE_DSN"),
+        help="DB chứa de_lakehouse.bronze_* (--source bronze-pg, --products-source pg). Mặc định POSTGRES_* local.",
+    )
+    p.add_argument(
+        "--silver-dsn", default=os.getenv("SILVER_DSN"),
+        help="DB đích cho --sink pg. Mặc định = --bronze-dsn, rồi POSTGRES_* local.",
+    )
     p.add_argument("--bootstrap-servers", default=KAFKA_BOOTSTRAP_SERVERS)
     p.add_argument("--input-topic", default=TOPIC_RAW)
     p.add_argument("--starting-offsets", default="earliest", choices=["earliest", "latest"])
@@ -93,7 +108,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Mặc định: jsonl nếu --meta-jsonl, ngược lại csv.",
     )
 
-    p.add_argument("--sink", choices=["pg-kafka", "file"], default="pg-kafka")
+    p.add_argument("--sink", choices=["pg-kafka", "pg", "file"], default="pg-kafka")
+    p.add_argument(
+        "--replace", action="store_true",
+        help="--sink pg + nguồn batch: TRUNCATE Silver rồi ghi lại toàn bộ trong cùng 1 transaction.",
+    )
     p.add_argument("--output-dir", type=Path, default=Path("data/spark_job1_out"))
     p.add_argument("--app-name", default="anker-spark-job1-cleaning")
     return p.parse_args(argv)
@@ -150,9 +169,7 @@ def load_products(args: argparse.Namespace) -> Dict[str, Dict[str, Any]]:
             raise FileNotFoundError(f"Không thấy meta jsonl: {args.meta_jsonl}")
         products = load_products_from_meta_jsonl(args.meta_jsonl)
     elif source == "pg":
-        import psycopg2
-
-        conn = psycopg2.connect(**PgConfig().to_psycopg_kwargs())
+        conn = _connect(args.bronze_dsn)
         try:
             products = load_products_from_pg(conn)
         finally:
@@ -178,6 +195,81 @@ def load_products(args: argparse.Namespace) -> Dict[str, Dict[str, Any]]:
 # Sinks (foreachBatch): PG+Kafka khớp consumer cũ, hoặc file cho smoke test
 # ---------------------------------------------------------------------------
 
+def _connect(dsn: Optional[str]) -> Any:
+    import psycopg2
+
+    return psycopg2.connect(dsn) if dsn else psycopg2.connect(**PgConfig().to_psycopg_kwargs())
+
+
+def read_bronze_payloads(dsn: Optional[str]) -> List[str]:
+    """Bronze PG -> raw_payload giống message reviews.raw.v1 (review gốc + metadata), thứ tự cố định.
+
+    Thứ tự (review_timestamp_ms, raw_hash) giúp dedupe tie-break ra cùng kết quả mỗi lần chạy.
+    """
+    conn = _connect(dsn)
+    try:
+        with conn.cursor(name="bronze_raw_reviews") as cur:
+            cur.itersize = 10_000
+            cur.execute(
+                """
+                SELECT payload, event_id::text, batch_id, is_test, ingest_timestamp
+                FROM de_lakehouse.bronze_raw_reviews
+                ORDER BY review_timestamp_ms, raw_hash
+                """
+            )
+            out: List[str] = []
+            for payload, event_id, batch_id, is_test, ingest_ts in cur:
+                ev = dict(payload)
+                ev.update(event_id=event_id, batch_id=batch_id, is_test=bool(is_test),
+                          ingest_timestamp=ingest_ts.isoformat())
+                out.append(json.dumps(ev, ensure_ascii=False))
+    finally:
+        conn.close()
+    logger.info("Đọc %d review từ de_lakehouse.bronze_raw_reviews", len(out))
+    return out
+
+
+def _sink_pg(cleaned_rows: List[Dict[str, Any]], dsn: Optional[str], replace: bool) -> None:
+    """Chỉ ghi Silver (clean + filtered) vào DB đích; không bảng vận hành, không Kafka."""
+    from cleaning_consumer import filtered_record, upsert_silver_tables
+
+    kept, dropped_id, dropped_cross = dedupe_cleaned_rows(cleaned_rows)
+    silver_rows: List[Dict[str, Any]] = []
+    filtered_rows: List[Dict[str, Any]] = []
+    for r in kept:
+        silver, _absa_req, reason = silver_and_absa(r)
+        if silver is not None:
+            silver_rows.append(silver)
+        elif not r.get("is_test"):
+            filtered_rows.append(filtered_record(r, reason or "non_anker_or_out_of_scope"))
+
+    conn = _connect(dsn)
+    try:
+        ensure_silver_schema(conn)
+        with conn.cursor() as cur:
+            if replace:
+                cur.execute("TRUNCATE public.silver_reviews_clean, public.silver_reviews_filtered")
+            upsert_silver_tables(cur, silver_rows, filtered_rows)
+            if replace:
+                cur.execute("SELECT count(*) FROM public.silver_reviews_clean")
+                n_clean = cur.fetchone()[0]
+                cur.execute("SELECT count(*) FROM public.silver_reviews_filtered")
+                n_filt = cur.fetchone()[0]
+                if (n_clean, n_filt) != (len(silver_rows), len(filtered_rows)):
+                    raise RuntimeError(f"Silver sau ghi ({n_clean}, {n_filt}) != dự kiến "
+                                       f"({len(silver_rows)}, {len(filtered_rows)}) -> rollback")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    logger.info(
+        "PG sink (Silver) | clean=%d filtered=%d | dedupe review_id=%d cross-listing=%d | replace=%s",
+        len(silver_rows), len(filtered_rows), dropped_id, dropped_cross, replace,
+    )
+
+
 def _sink_pg_kafka(cleaned_rows: List[Dict[str, Any]], dlq_rows: List[Dict[str, Any]], bootstrap: str) -> None:
     import psycopg2
     from confluent_kafka import Producer
@@ -199,7 +291,7 @@ def _sink_pg_kafka(cleaned_rows: List[Dict[str, Any]], dlq_rows: List[Dict[str, 
         if keys:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT review_key, content_hash FROM de_lakehouse.silver_reviews_clean "
+                    "SELECT review_key, content_hash FROM public.silver_reviews_clean "
                     "WHERE review_key = ANY(%s)",
                     (keys,),
                 )
@@ -265,6 +357,8 @@ def _sink_file(
 
 def run(args: argparse.Namespace) -> int:
     products = load_products(args)
+    if args.replace and (args.sink != "pg" or args.source == "kafka"):
+        raise SystemExit("--replace chỉ dùng với --sink pg và nguồn batch (--source bronze-pg|file)")
     spark = build_spark(args.app_name, enable_kafka=args.source == "kafka")
     try:
         # UDF worker cần import được luật làm sạch dùng chung.
@@ -290,6 +384,14 @@ def run(args: argparse.Namespace) -> int:
                 F.col("partition").alias("kafka_partition"),
                 F.col("offset").alias("kafka_offset"),
             )
+        elif args.source == "bronze-pg":
+            payloads = read_bronze_payloads(args.bronze_dsn)
+            raw_df = spark.createDataFrame([(x,) for x in payloads], "raw_payload string").select(
+                F.col("raw_payload"),
+                F.lit(args.input_topic).alias("source_topic"),
+                F.lit(-1).alias("kafka_partition"),
+                F.monotonically_increasing_id().alias("kafka_offset"),
+            )
         else:
             if not args.input or not args.input.exists():
                 raise FileNotFoundError(f"Không thấy input JSONL: {args.input}")
@@ -313,6 +415,8 @@ def run(args: argparse.Namespace) -> int:
             cleaned = [c for c, _d in rows if c]
             if args.sink == "file":
                 _sink_file(cleaned, [], args.output_dir, batch_id)
+            elif args.sink == "pg":
+                _sink_pg(cleaned, args.silver_dsn or args.bronze_dsn, replace=False)
             else:
                 _sink_pg_kafka(cleaned, [], args.bootstrap_servers)
 
@@ -323,19 +427,25 @@ def run(args: argparse.Namespace) -> int:
                 return
             if args.sink == "file":
                 _sink_file([], dlqs, args.output_dir, batch_id)
+            elif args.sink == "pg":
+                logger.warning("DLQ batch=%d: %d bản ghi lỗi (sink pg không lưu DLQ)", batch_id, len(dlqs))
             else:
                 _sink_pg_kafka([], dlqs, args.bootstrap_servers)
 
-        if args.source == "file":
-            # Batch smoke: chạy cùng transform + sink, không cần checkpoint.
+        if args.source in ("file", "bronze-pg"):
+            # Batch: chạy cùng transform + sink, không cần checkpoint; dedupe trên toàn bộ nguồn.
             all_rows = [_row_to_objs(r) for r in transformed.collect()]
             cleaned = [c for c, _d in all_rows if c]
             dlqs = [d for _c, d in all_rows if d]
             if args.sink == "file":
                 _sink_file(cleaned, dlqs, args.output_dir, 0)
+            elif args.sink == "pg":
+                if dlqs:
+                    logger.warning("%d bản ghi lỗi validate (sink pg không lưu DLQ)", len(dlqs))
+                _sink_pg(cleaned, args.silver_dsn or args.bronze_dsn, replace=args.replace)
             else:
                 _sink_pg_kafka(cleaned, dlqs, args.bootstrap_servers)
-            logger.info("File batch xong | cleaned=%d dlq=%d", len(cleaned), len(dlqs))
+            logger.info("Batch xong (%s) | cleaned=%d dlq=%d", args.source, len(cleaned), len(dlqs))
             return 0
 
         valid_q = (

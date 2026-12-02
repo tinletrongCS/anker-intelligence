@@ -1,6 +1,8 @@
 # Where the AI worker sends inference requests (pipeline/run_worker.py --llm-target <name>).
 # Prediction set, model, prompt, taxonomy and decoding always come from conf/runtime.toml: only the endpoint changes.
 # API keys are never stored here: api_key_env names the environment variable that holds the key.
+# concurrency = default worker --concurrency for the target (= max_num_seqs of the vLLM behind it).
+# serve_env = ABSA_SERVE_* defaults applied when the worker starts vLLM itself (--launch); explicit env wins.
 
 default: local
 
@@ -10,9 +12,22 @@ targets:
     base_url: http://127.0.0.1:8000
     api_key_env: ABSA_LLM_API_KEY
     api_key_required: false
+    concurrency: 16         # share profile on the RTX 4050 (scripts/share_llm.py SHARE_SERVE_ENV)
   server:
-    # Owner's GPU exposed through ngrok by `python -m scripts.share_llm` (zero-shot E0, key enforced).
+    # Owner's GPU exposed through ngrok by `python -m scripts.share_llm` (E1 production model, key enforced).
     # The free-plan ngrok domain is static; override with ABSA_LLM_BASE_URL if it changes.
     base_url: https://embellish-mongoose-smooth.ngrok-free.dev
     api_key_env: ABSA_LLM_API_KEY
     api_key_required: true
+    concurrency: 16         # = SHARE_SERVE_ENV max_num_seqs
+  colab:
+    # Backfill on a Colab GPU (L4 / A100): the worker starts vLLM itself (--launch) on this machine.
+    base_url: http://127.0.0.1:8000
+    api_key_env: ABSA_LLM_API_KEY
+    api_key_required: false
+    concurrency: 64
+    serve_env:
+      ABSA_SERVE_MAX_NUM_SEQS: "64"
+      ABSA_SERVE_MAX_NUM_BATCHED_TOKENS: "8192"
+      ABSA_SERVE_GPU_MEMORY_UTILIZATION: "0.85"
+      ABSA_SERVE_ENFORCE_EAGER: "false"     # CUDA graphs (Colab has the CUDA toolchain)

@@ -40,7 +40,7 @@ def get_active_prediction_set(conn: psycopg.Connection, explicit_id: str | None)
     )
 
 
-SILVER_TABLE = "de_lakehouse.silver_reviews_clean"
+SILVER_TABLE = "public.silver_reviews_clean"
 STAGE_TABLE = "pg_temp.silver_reviews_stage"
 # Silver columns the sync below reads; only these are copied when Silver lives in another database.
 STAGE_COLUMNS = (

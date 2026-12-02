@@ -77,13 +77,26 @@ def test_duplicate_same_sentiment_is_deduplicated(taxonomy):
     assert outcome.predictions[0].evidence_text == "đáng tiền" and outcome.predictions[0].evidence_grounded
 
 
-def test_duplicate_conflicting_sentiment_is_invalid_not_mixed(taxonomy):
+def test_duplicate_positive_and_negative_merge_into_mixed(taxonomy):
+    # owner 2026-12-03: khen + chê cùng aspect = mixed (trước đây invalid_output, mất trắng cả review)
     outcome = _validate(
         model_json(("price_value", "negative", "Giá hơi cao"), ("price_value", "positive", "đáng tiền")), taxonomy
     )
-    assert outcome.status is PredictionStatus.invalid_output
-    assert outcome.error_message.startswith("conflicting_sentiment: price_value")
-    assert outcome.predictions == ()
+    assert outcome.status is PredictionStatus.ok and len(outcome.predictions) == 1
+    assert outcome.predictions[0].sentiment is Sentiment.mixed
+    assert outcome.predictions[0].evidence_text == "Giá hơi cao" and outcome.predictions[0].evidence_grounded
+
+
+@pytest.mark.parametrize(
+    "first, second, merged",
+    [("neutral", "positive", "positive"), ("negative", "neutral", "negative"), ("mixed", "positive", "mixed"),
+     ("neutral", "mixed", "mixed")],
+)  # fmt: skip
+def test_duplicate_sentiments_merge_rule(taxonomy, first, second, merged):
+    content = model_json(("price_value", first, "Giá hơi cao"), ("price_value", second, "đáng tiền"))
+    outcome = _validate(content, taxonomy)
+    assert outcome.status is PredictionStatus.ok
+    assert [(p.aspect_id, p.sentiment.value) for p in outcome.predictions] == [("price_value", merged)]
 
 
 def test_mixed_predicted_by_model_with_evidence_is_kept(taxonomy):

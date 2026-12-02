@@ -314,6 +314,11 @@ class JsonlRequestTransport:
             self._items.append((idx, key, line.encode("utf-8")))
         self._pos = 0
 
+    @property
+    def remaining(self) -> int:
+        """Số dòng chưa commit còn phải xử lý (dùng cho thanh tiến độ)."""
+        return len(self._items) - self._pos
+
     def poll(self) -> Message | None:
         if self._pos >= len(self._items):
             return None

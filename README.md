@@ -463,8 +463,32 @@ erDiagram
 | `review`, `review_revision` | R2 (sync từ Silver); R1 (pg-sink) với review mới | `review_key`; `(review_id, content_hash)` |
 | `prediction_set` | R3 (`scripts.prediction_set`) | `prediction_set_id` |
 | `dim_aspect`, `aspect_applicability` | migration theo taxonomy AI | khóa chính |
-| `absa_prediction`, `absa_aspect` | R1 (pg-sink, từ `absa.results.v1`) | `(revision_id, prediction_set_id)` |
+| `absa_prediction`, `absa_aspect` | R1 pg-sink `ingestion/src/absa_results_consumer.py` (từ `absa.results.v1`); backfill `run_bulk_offline.py upload` (cùng hàm `flush_absa`) | `(revision_id, prediction_set_id)` |
 | `mart_review_window`, `mart_aspect_window`, `alert`, `pipeline_run` | R2 (`sync_silver_to_public_gold.py`) | `UNIQUE NULLS NOT DISTINCT` theo cửa sổ thời gian và phạm vi |
+
+### Bảng theo tầng dữ liệu (từ 03/12)
+
+Tiền tố tên bảng theo tầng: `bronze_*` chỉ chứa dữ liệu thô, `silver_*` là dữ liệu đã làm sạch, Gold giữ nguyên tên
+cũ vì backend đang đọc (chưa đổi sang `gold_*`). Bronze và Silver hiện nằm trên **DB chung** (hiện là Neon, gói 1 GB,
+khoảng 565 MB sau khi nạp đủ).
+
+| Tầng | Bảng | Nội dung | Bên ghi | Bên đọc |
+|---|---|---|---|---|
+| Bronze | `de_lakehouse.bronze_raw_reviews` | Review gốc như file nguồn (`payload` JSONB) + `event_id`, `batch_id`, `ingest_timestamp`; khóa `raw_hash` = sha256 dòng gốc. **Hiện chỉ có backfill** (165.525 review Anker, tới 22/08/2021); 15% replay chỉ được ghi khi chạy demo streaming | R1 `bronze_ingest.py` | R1 Silver |
+| Bronze | `de_lakehouse.bronze_dim_products` | Danh mục 561 sản phẩm Anker (category map sang taxonomy v2 ở bước Silver) | R1 `load_products_meta.py` | R1 Silver |
+| Silver | `public.silver_reviews_clean` | Review Anker chính hãng, đúng 5 ngành, text sạch, `content_hash`, `event_id` nối về Bronze. Đúng: **156.847** dòng | R1 Spark `silver_backfill.py` / `silver_streaming.py` | R2 sync, `run_bulk_offline.py export` |
+| Silver | `public.silver_reviews_filtered` | Review hãng khác / không chính hãng / ngoài 5 ngành (`filter_reason`). Đúng: **6.856** dòng | R1 Spark | — |
+| Gold | `dim_product`, `review`, `review_revision`, `absa_prediction`, `absa_aspect`, `mart_*`, `alert`, `pipeline_run` | Như bảng ở trên | R2 sync; R1 / backfill ghi `absa_*` | **Backend** (chỉ đọc Gold) |
+
+- `de_lakehouse` **chỉ chứa Bronze**. Các bảng cũ `de_lakehouse.silver_reviews_clean`, `silver_reviews_filtered`,
+  `silver_reviews_absa`, `bronze_prod_clean_review`, `bronze_dim_product`, view `vw_silver_reviews_for_gold` đã bỏ.
+  Postgres local của R1 dùng cùng tên: `silver_fact_cleaned_reviews` (trước là `fact_cleaned_reviews`),
+  `de_lakehouse.bronze_dim_products` (trước là `dim_products`); `ensure_handoff_schema` tự đổi tên DB local cũ.
+- Kết quả AI **không** lưu bản trung gian ở `de_lakehouse` nữa: sink ghi thẳng `absa_prediction` + `absa_aspect`.
+  Kết quả lỗi không ghi đè `ok`; chạy lại toàn bộ (`overwrite_ok`) thì `ok` mới thay `ok` cũ.
+- **Backend:** không đổi tên bảng, không đổi API. `sentiment` có thể là `mixed`: từ 03/12 khi model gắn cùng một
+  aspect vừa khen vừa chê, validator AI gộp thành `mixed` (trước đây cả review thành `invalid_output`). Frontend đã có
+  nhãn "Vừa khen vừa chê". Gold hiện chỉ đếm `negative` vào `negative_count`, nên `mixed` không tính là phàn nàn.
 
 ### Quy ước
 
@@ -614,9 +638,31 @@ chạy thử trên DB diễn tập có 157 nghìn review thật. Các tình hu�
 
 ### R2 — nạp dữ liệu thật và Gold lên Supabase
 
-Bronze/Silver nằm ở Postgres **local** của DE, Supabase chỉ nhận các bảng `public` mà dashboard đọc. Với bộ dữ liệu
-đầy đủ (157 nghìn review Anker), Bronze/Silver chiếm khoảng 300 MB, còn `public` khoảng 175 MB. Gói Free của Supabase
-giới hạn 500 MB và chuyển database sang chỉ đọc khi vượt mức này.
+**Luồng hiện tại (từ 03/12): Bronze → Silver → Gold đều trên DB chung** (bảng và số dòng đúng ở
+[mục 8](#bảng-theo-tầng-dữ-liệu-từ-0312)). Bronze (`de_lakehouse.bronze_*`) là nguồn chuẩn, đã nạp sẵn; R2 không
+ghi đè Bronze. Silver dựng lại từ Bronze bằng engine Spark của R1, rồi R2 sync Gold:
+
+```bash
+# 1. Bronze (DB chung) -> Silver (DB chung): thay toàn bộ silver_reviews_clean/filtered trong 1 transaction,
+#    tự hủy nếu số dòng sai. Kết quả đúng: 156.847 clean + 6.856 filtered. Spark 3.5 cần Java 8/11/17
+#    (Windows/WSL: chạy bằng image spark:3.5.7-python3, xem ingestion/README.md).
+cd ingestion
+BRONZE_DSN="<DB chung>" python src/silver_backfill.py --source bronze-pg --products-source pg --sink pg --replace
+
+# 2. Silver -> public + Gold (cùng DB, không cần SILVER_DSN)
+POSTGRES_DSN="<DB chung>" python ../data_engineer/src/sync_silver_to_public_gold.py
+
+# 3. AI (R3): backfill trên Colab bằng run_bulk_offline.py (export -> bundle -> infer -> upload), rồi dựng lại Gold
+POSTGRES_DSN="<DB chung>" python ../data_engineer/src/sync_silver_to_public_gold.py --gold-only
+```
+
+Việc R2 còn phải làm sau khi sync: xóa các dòng `review` không còn trong `silver_reviews_clean` (review giai đoạn
+replay và review cũ sót lại, khoảng 11,9 nghìn dòng ngày 03/12). Xóa `review` kéo theo `review_revision` và kết quả AI
+của chúng (FK `ON DELETE CASCADE`), nên chạy trước khi upload kết quả AI backfill.
+
+**Luồng cũ, KHÔNG dùng nữa:** `bronze_silver_kafka_pg.py` nạp CSV của R1 vào `de_lakehouse.bronze_prod_clean_review` /
+`de_lakehouse.silver_reviews_clean` (đã bỏ). Phần dưới giữ lại để tham khảo cách dùng `SILVER_DSN` khi Silver nằm ở
+DB khác DB serving.
 
 ```bash
 # 0. Một lần: thư viện, Postgres và Kafka local (trong project/)

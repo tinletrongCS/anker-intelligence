@@ -35,7 +35,9 @@ Lệnh chạy mẫu:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 import time
 import uuid
@@ -43,12 +45,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import psycopg2
 from confluent_kafka import KafkaException, Producer
+from psycopg2.extras import Json, execute_values
 from tqdm import tqdm
 
 from common_config import (
     KAFKA_BOOTSTRAP_SERVERS,
     TOPIC_RAW,
+    PgConfig,
+    ensure_bronze_raw_schema,
     setup_logger,
     utc_now_iso,
 )
@@ -127,6 +133,19 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Ghi đè batch_id thủ công (nếu để trống sẽ tự sinh theo Data Contract v1.0).",
     )
     parser.add_argument(
+        "--bronze-pg",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Ghi review gốc vào de_lakehouse.bronze_raw_reviews cùng lúc đẩy Kafka. "
+        "Chỉ áp dụng cho backfill/replay; stress/fault là dữ liệu test nên không ghi.",
+    )
+    parser.add_argument(
+        "--bronze-dsn",
+        default=os.getenv("BRONZE_DSN"),
+        help="DSN của DB chứa Bronze (vd. Neon). Mặc định POSTGRES_* local. "
+        "Hiện tại Bronze chỉ có backfill; chạy --mode replay (demo streaming) để ghi tiếp 15%% review mới.",
+    )
+    parser.add_argument(
         "--log-level",
         type=str,
         default="INFO",
@@ -149,19 +168,27 @@ def create_kafka_producer(bootstrap_servers: str) -> Producer:
     return Producer(conf)
 
 
-def load_sorted_reviews(reviews_file: Path) -> List[Dict[str, Any]]:
-    """Đọc toàn bộ file raw_reviews_sample.jsonl và sắp xếp tăng dần theo timestamp."""
+def load_sorted_reviews_with_hash(reviews_file: Path) -> List[Tuple[Dict[str, Any], str]]:
+    """Đọc file raw, sắp xếp tăng dần theo timestamp; kèm raw_hash = sha256(nguyên dòng gốc).
+
+    raw_hash khớp cách R2 tính trên Neon (de_lakehouse.bronze_raw_reviews), nên đẩy lại / replay không nhân bản.
+    """
     if not reviews_file.exists():
         raise FileNotFoundError(f"Không tìm thấy file reviews: {reviews_file}")
-    records: List[Dict[str, Any]] = []
+    pairs: List[Tuple[Dict[str, Any], str]] = []
     with reviews_file.open("r", encoding="utf-8") as fin:
         for line in fin:
-            line = line.strip()
-            if not line:
+            line = line.rstrip("\r\n")
+            if not line.strip():
                 continue
-            records.append(json.loads(line))
-    records.sort(key=lambda r: int(r.get("timestamp") or 0))
-    return records
+            pairs.append((json.loads(line), hashlib.sha256(line.encode("utf-8")).hexdigest()))
+    pairs.sort(key=lambda pr: int(pr[0].get("timestamp") or 0))
+    return pairs
+
+
+def load_sorted_reviews(reviews_file: Path) -> List[Dict[str, Any]]:
+    """Đọc toàn bộ file raw_reviews_sample.jsonl và sắp xếp tăng dần theo timestamp."""
+    return [rec for rec, _ in load_sorted_reviews_with_hash(reviews_file)]
 
 
 def safe_produce(
@@ -190,6 +217,59 @@ def safe_produce(
             return
         except BufferError:
             producer.poll(0.1)
+
+
+class BronzeRawWriter:
+    """Ghi review gốc vào de_lakehouse.bronze_raw_reviews theo lô. Đẩy lại cùng file không nhân bản (raw_hash).
+
+    Chỉ ghi review có parent_asin trong de_lakehouse.bronze_dim_products của DB đích (trên Neon = 561 sản phẩm
+    Anker của R2), nên Bronze chỉ chứa review của sản phẩm đã có trong danh mục.
+    """
+
+    SQL = """
+        INSERT INTO de_lakehouse.bronze_raw_reviews (
+            raw_hash, event_id, parent_asin, asin, user_id, review_timestamp_ms,
+            batch_id, is_test, ingest_timestamp, source_topic, payload
+        ) VALUES %s
+        ON CONFLICT (raw_hash) DO NOTHING
+    """
+
+    def __init__(self, conn: Any, source_topic: str, batch_rows: int = 1000):
+        self.conn = conn
+        self.source_topic = source_topic
+        self.batch_rows = batch_rows
+        self.rows: List[Tuple[Any, ...]] = []
+        self.inserted = 0
+        self.seen = 0
+        self.skipped_no_product = 0
+        with conn.cursor() as cur:
+            cur.execute("SELECT parent_asin FROM de_lakehouse.bronze_dim_products")
+            self.known_products = {row[0] for row in cur.fetchall()}
+        if not self.known_products:
+            raise RuntimeError("de_lakehouse.bronze_dim_products đang rỗng: nạp danh mục sản phẩm trước.")
+
+    def add(self, raw_rec: Dict[str, Any], ev: Dict[str, Any], raw_hash: str) -> None:
+        if raw_rec.get("parent_asin") not in self.known_products:
+            self.skipped_no_product += 1
+            return
+        ts = raw_rec.get("timestamp")
+        self.rows.append((
+            raw_hash, ev["event_id"], raw_rec.get("parent_asin"), raw_rec.get("asin"),
+            raw_rec.get("user_id"), int(ts) if isinstance(ts, (int, float)) else None,
+            ev["batch_id"], ev["is_test"], ev["ingest_timestamp"], self.source_topic, Json(raw_rec),
+        ))
+        if len(self.rows) >= self.batch_rows:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self.rows:
+            return
+        with self.conn.cursor() as cur:
+            execute_values(cur, self.SQL, self.rows, page_size=len(self.rows))
+            self.inserted += cur.rowcount
+        self.conn.commit()
+        self.seen += len(self.rows)
+        self.rows.clear()
 
 
 def wrap_raw_event(
@@ -257,7 +337,7 @@ def build_fault_injection_payloads(
         ev["timestamp"] = bad_ts
         payloads.append((f"ERR_INVALID_TIMESTAMP_{bad_ts}", valid_parent, json.dumps(ev).encode("utf-8")))
 
-    # 11. Orphan parent_asin không có trong dim_products (ERR_ORPHAN_PARENT_ASIN)
+    # 11. Orphan parent_asin không có trong de_lakehouse.bronze_dim_products (ERR_ORPHAN_PARENT_ASIN)
     ev = wrap_raw_event(sample_valid_record, batch_id, is_test=True, override_user_prefix="TEST_ORPHAN")
     ev["parent_asin"] = "B000ORPHAN9"
     payloads.append(("ERR_ORPHAN_PARENT_ASIN", "B000ORPHAN9", json.dumps(ev).encode("utf-8")))
@@ -341,10 +421,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     producer = create_kafka_producer(args.bootstrap_servers)
     delivery_errors: List[str] = []
+    bronze: Optional[BronzeRawWriter] = None
+    pg_conn = None
+    if args.bronze_pg and args.mode in ("backfill", "replay"):
+        pg_conn = (psycopg2.connect(args.bronze_dsn) if args.bronze_dsn
+                   else psycopg2.connect(**PgConfig().to_psycopg_kwargs()))
+        ensure_bronze_raw_schema(pg_conn)
+        bronze = BronzeRawWriter(pg_conn, args.topic)
+        logger.info("Bronze PG bật: ghi review gốc vào de_lakehouse.bronze_raw_reviews (%s)",
+                    "BRONZE_DSN" if args.bronze_dsn else "Postgres local")
 
     try:
         logger.info("Đang nạp & sắp xếp theo timestamp từ %s...", args.reviews_file)
-        all_reviews = load_sorted_reviews(args.reviews_file)
+        review_pairs = load_sorted_reviews_with_hash(args.reviews_file)
+        all_reviews = [rec for rec, _ in review_pairs]
+        raw_hash_of = {id(rec): h for rec, h in review_pairs}
         total_records = len(all_reviews)
         split_idx = int(total_records * args.backfill_ratio)
         logger.info(
@@ -370,6 +461,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
             for rec in tqdm(target_records, desc="Producer | Backfill", unit=" msg", dynamic_ncols=True):
                 ev = wrap_raw_event(rec, batch_id=batch_id, is_test=False)
+                if bronze:
+                    bronze.add(rec, ev, raw_hash_of[id(rec)])
                 safe_produce(
                     producer,
                     args.topic,
@@ -381,6 +474,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     time.sleep(sleep_per_msg)
 
             producer.flush(30)
+            if bronze:
+                bronze.flush()
             elapsed = time.perf_counter() - start
             logger.info(
                 "Hoàn tất BACKFILL | sent=%d | errors=%d | elapsed=%.2fs | rate=%.1f msg/s | batch_id=%s",
@@ -419,6 +514,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
                 for rec in chunk:
                     ev = wrap_raw_event(rec, batch_id=batch_id, is_test=False)
+                    if bronze:
+                        bronze.add(rec, ev, raw_hash_of[id(rec)])
                     safe_produce(
                         producer,
                         args.topic,
@@ -427,6 +524,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         delivery_errors=delivery_errors,
                     )
                 producer.flush(30)
+                if bronze:
+                    bronze.flush()
                 sent_total += len(chunk)
                 min_ts = chunk[0].get("timestamp")
                 max_ts = chunk[-1].get("timestamp")
@@ -514,10 +613,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             logger.info(
                 "Kỳ vọng sau khi Consumer xử lý batch_id='%s': "
                 "11 bản ghi vào DLQ (`ops_dead_letter_events`), "
-                "3 bản ghi sạch vào `fact_cleaned_reviews` (3 bản ghi trùng gộp còn 1 + 1 HTML + 1 empty_text).",
+                "3 bản ghi sạch vào `silver_fact_cleaned_reviews` (3 bản ghi trùng gộp còn 1 + 1 HTML + 1 empty_text).",
                 batch_id,
             )
 
+        if bronze:
+            logger.info(
+                "Bronze PG: %d review | dòng mới=%d | đã có từ lần đẩy trước=%d | bỏ qua (sản phẩm ngoài danh mục)=%d",
+                bronze.seen, bronze.inserted, bronze.seen - bronze.inserted, bronze.skipped_no_product,
+            )
         if delivery_errors:
             logger.error("Có %d lỗi gửi Kafka (mẫu đầu: %s)", len(delivery_errors), delivery_errors[0])
             return 1
@@ -526,6 +630,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except KeyboardInterrupt:
         logger.warning("Người dùng dừng Producer (KeyboardInterrupt). Đang flush buffer...")
         producer.flush(10)
+        if bronze:
+            bronze.flush()
         return 130
     except KafkaException:
         logger.exception("Lỗi kết nối Kafka KRaft tại %s.", args.bootstrap_servers)
@@ -533,6 +639,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except Exception:  # noqa: BLE001
         logger.exception("Lỗi không mong muốn trong Producer.")
         return 1
+    finally:
+        if pg_conn is not None:
+            pg_conn.close()
 
 
 if __name__ == "__main__":

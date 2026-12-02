@@ -8,7 +8,7 @@ validate -> DLQ, clean, normalize, dedupe review_id + watermark,
 category mapping taxonomy v2, revision detection (content_hash md5).
 
 Lọc brand nằm ở logic chính (common_config.is_silver_clean_eligible):
-chỉ Anker chính hãng + đúng 5 ngành mới vào `de_lakehouse.silver_reviews_clean`;
+chỉ Anker chính hãng + đúng 5 ngành mới vào `public.silver_reviews_clean`;
 hãng thứ 3 đi `silver_reviews_filtered`, lỗi đi `pipeline.dlq.v1`.
 
 An toàn khi chạy lại: mọi ghi PG đều ON CONFLICT DO UPDATE theo
@@ -21,6 +21,9 @@ Chạy thật (Kafka -> PG + Kafka):
 Chạy thử an toàn (không đụng PG/topic thật):
   python src/silver_backfill.py --input-topic spark.smoke.raw.v1 \
       --sink file --output-dir data/silver_backfill_smoke
+
+Chạy từ Bronze trên Postgres (de_lakehouse.bronze_raw_reviews, vd. Neon) -> Silver cùng DB, thay toàn bộ:
+  BRONZE_DSN=<neon> python src/silver_backfill.py --source bronze-pg --products-source pg --sink pg --replace
 
 Chạy từ file raw (không cần Kafka):
   python src/silver_backfill.py --source file --input data/raw_wrapped.jsonl --sink file
@@ -45,7 +48,10 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         description="Bronze -> Silver (lịch sử, availableNow, chạy xong dừng).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--source", choices=["kafka", "file"], default="kafka")
+    p.add_argument("--source", choices=["kafka", "file", "bronze-pg"], default="kafka")
+    p.add_argument("--bronze-dsn", default=None, help="DB chứa de_lakehouse.bronze_* (mặc định env BRONZE_DSN).")
+    p.add_argument("--silver-dsn", default=None, help="DB đích --sink pg (mặc định env SILVER_DSN, rồi bronze).")
+    p.add_argument("--replace", action="store_true", help="--sink pg: thay toàn bộ Silver trong 1 transaction.")
     p.add_argument("--input", type=Path, default=None, help="JSONL raw khi --source file.")
     p.add_argument("--input-topic", default="reviews.raw.v1")
     p.add_argument("--bootstrap-servers", default=None)
@@ -55,7 +61,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--dim-csv", type=Path, default=Path("output_csv/dim_products.csv"))
     p.add_argument("--meta-jsonl", type=Path, default=None)
     p.add_argument("--products-source", choices=["csv", "jsonl", "pg"], default=None)
-    p.add_argument("--sink", choices=["pg-kafka", "file"], default="pg-kafka")
+    p.add_argument("--sink", choices=["pg-kafka", "pg", "file"], default="pg-kafka")
     p.add_argument("--output-dir", type=Path, default=Path("data/silver_backfill_out"))
     p.add_argument("--checkpoint-dir", type=Path, default=Path("checkpoints/silver_backfill"))
     p.add_argument("--watermark-delay", default="1 day")
@@ -80,13 +86,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             job_argv += ["--bootstrap-servers", a.bootstrap_servers]
         if a.max_offsets_per_trigger:
             job_argv += ["--max-offsets-per-trigger", str(a.max_offsets_per_trigger)]
-    else:
+    elif a.source == "file":
         if not a.input:
             raise SystemExit("--source file cần --input <file JSONL raw>")
         job_argv += ["--input", str(a.input)]
+    if a.bronze_dsn:
+        job_argv += ["--bronze-dsn", a.bronze_dsn]
+    if a.silver_dsn:
+        job_argv += ["--silver-dsn", a.silver_dsn]
+    if a.replace:
+        job_argv.append("--replace")
     if a.meta_jsonl:
         job_argv += ["--meta-jsonl", str(a.meta_jsonl)]
-    else:
+    elif a.products_source != "pg":
         job_argv += ["--dim-csv", str(a.dim_csv)]
     if a.products_source:
         job_argv += ["--products-source", a.products_source]

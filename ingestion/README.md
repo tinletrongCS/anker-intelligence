@@ -5,12 +5,15 @@ Khớp contract [anker-intelligence](https://github.com/All-CO4033-261/anker-int
 ## Team hỏi: AI chưa lưu thì data đi đâu?
 
 ```text
-reviews.raw.v1
+raw_reviews_sample.jsonl
       │
       ▼
- cleaning_consumer ──► fact_cleaned_reviews (ops DI)
+ bronze_ingest.py ──► Kafka reviews.raw.v1 + de_lakehouse.bronze_raw_reviews   ← Bronze (raw)
       │
-      ├─► de_lakehouse.silver_reviews_clean     ← Silver #1 (LUÔN lưu review sạch)
+      ▼
+ Spark Silver / cleaning_consumer ──► silver_fact_cleaned_reviews (ops DI)
+      │
+      ├─► public.silver_reviews_clean     ← Silver #1 (LUÔN lưu review sạch)
       │         + Kafka silver.anker.reviews.clean.v1
       │
       ├─► absa.requests.bulk.v1 / live.v1       ← xếp hàng cho R3 (chỉ khi has_text)
@@ -20,25 +23,38 @@ reviews.raw.v1
 absa.results.v1  (R3 xong)
       │
       ▼
- absa_results_consumer
-      │
-      └─► de_lakehouse.silver_reviews_absa      ← Silver #2 (kết quả ABSA)
+ absa_results_consumer   (POSTGRES_DSN = DB serving, cùng biến với R2 sync)
+      │  map (review_key, content_hash) → public.review_revision
+      └─► public.absa_prediction + public.absa_aspect   ← kết quả ABSA (backend + Gold đọc)
 
-Gold (R2) = silver_clean  LEFT JOIN  silver_absa
-         = de_lakehouse.vw_silver_reviews_for_gold
-         → public.review / mart_* (Supabase)
+Gold (R2) = sync_silver_to_public_gold.py: silver_clean → public.review / review_revision,
+            rồi --gold-only tính mart_* từ absa_prediction/absa_aspect
 ```
 
-- **AI chưa chạy / chưa lưu:** review vẫn ở **Silver clean**; `analysis_status = pending`.
-- **AI xong:** thêm dòng **Silver ABSA**; Gold join được sentiment/aspect.
+- **AI chưa chạy / chưa lưu:** review ở **Silver clean** và `public.review_revision`, chưa có `absa_prediction`.
+- **AI xong:** sink upsert `absa_prediction` (lỗi không ghi đè ok, kết quả mới ghi đè lỗi cũ) + `absa_aspect`.
+  Không lưu bản trùng ở `de_lakehouse` nữa.
+- **Thứ tự:** R2 sync review/revision **trước** khi sink chạy. Kết quả chưa có revision bị bỏ qua và log
+  `chưa có revision`; sau khi sync, chạy lại sink với `--group-id <mới>` để đọc lại `absa.results.v1` từ đầu
+  (idempotent).
 - **Không gửi text rỗng** lên `absa.requests.*` (đúng `absa_request_v1`).
 
-## Hai bảng Silver
+## Bảng — tiền tố theo tầng
 
-| Bảng | Nội dung | Ai ghi |
-|---|---|---|
-| `de_lakehouse.silver_reviews_clean` | Anker + 5 `category_id`, text sạch, `content_hash` | R1 cleaning |
-| `de_lakehouse.silver_reviews_absa` | `status`, `predictions[]` theo `(review_key, content_hash, prediction_set_id)` | R1 sink từ R3 |
+| Tầng | Bảng | Nội dung | Ai ghi |
+|---|---|---|---|
+| Bronze (`de_lakehouse`) | `de_lakehouse.bronze_raw_reviews` | review gốc như file nguồn (`payload` JSONB) + metadata; khóa `raw_hash` | `bronze_ingest.py` (cùng lúc đẩy `reviews.raw.v1`) |
+| Bronze (`de_lakehouse`) | `de_lakehouse.bronze_dim_products` | danh mục sản phẩm | `load_products_meta.py` |
+| Silver (`public`, local) | `silver_fact_cleaned_reviews` | review sạch (mọi brand), bảng vận hành DI | Spark Silver / `cleaning_consumer` |
+| Silver (`public`, local) | `silver_reviews_clean` | Anker + 5 `category_id`, text sạch, `content_hash` | Spark Silver / `cleaning_consumer` |
+| Silver (`public`, local) | `silver_reviews_filtered` | review hãng khác / ngoài 5 ngành | Spark Silver / `cleaning_consumer` |
+| Silver (`public`, local) | view `silver_vw_prod_cleaned_reviews` | Anker official, bỏ trùng xuyên listing | `ensure_handoff_schema` |
+| Gold (Neon) | `review`, `review_revision`, `absa_prediction`, `absa_aspect`, `mart_*`… | bảng serving dashboard | R2 sync; `absa_results_consumer` ghi `absa_*` |
+| Ops | `ops_dead_letter_events`, view `vw_ingestion_latency_summary` | DLQ, đo độ trễ | consumer / benchmark |
+
+`de_lakehouse` chỉ chứa Bronze. DB local cũ (tên `dim_products`, `fact_cleaned_reviews`, `de_lakehouse.silver_*`)
+được `ensure_handoff_schema` tự đổi tên/chuyển schema ở lần chạy đầu, không mất dữ liệu.
+`de_lakehouse.silver_reviews_absa` cũ thì xóa tay: `DROP TABLE IF EXISTS de_lakehouse.silver_reviews_absa;`
 
 `content_hash = md5(full_text_for_nlp hoặc review_text_clean)` — hex thường, khớp README §9.
 
@@ -99,7 +115,7 @@ python src/spark_job1_cleaning.py --dim-csv output_csv/dim_products.csv
 | Script | Vai trò | Kịch bản |
 |---|---|---|
 | `src/bronze_ingest.py` | Raw JSONL → **Bronze** (`reviews.raw.v1`) | `--mode backfill` = lịch sử 85%; `--mode replay` = streaming theo đợt (15% mới) |
-| `src/silver_backfill.py` | **Bronze → Silver**, chạy 1 lần rồi dừng (`availableNow`) | Nạp lịch sử vào `de_lakehouse.silver_reviews_clean` |
+| `src/silver_backfill.py` | **Bronze → Silver**, chạy 1 lần rồi dừng (`availableNow`) | Nạp lịch sử vào `public.silver_reviews_clean` |
 | `src/silver_streaming.py` | **Bronze → Silver**, chạy liên tục (`processingTime`) | Dữ liệu mới chảy vào Silver theo micro-batch |
 
 Cả 2 script Silver dùng chung engine `spark_job1_cleaning.py` + luật làm sạch

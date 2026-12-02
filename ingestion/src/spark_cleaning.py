@@ -76,7 +76,7 @@ def make_product_meta(
 
     Nếu có store/title thì tính lại bằng luật chung (đây là bước
     'normalize brand + category mapping' của Spark Job 1); thiếu thì
-    fallback về giá trị đã lưu trong dim_products.
+    fallback về giá trị đã lưu trong de_lakehouse.bronze_dim_products.
     """
     cats = _parse_categories(categories)
     brand, is_official, product_category, category_id = normalize_product_brand_and_category(
@@ -152,7 +152,7 @@ def load_products_from_pg(conn: Any) -> Dict[str, ProductMeta]:
             """
             SELECT parent_asin, title, raw_store, brand_normalized,
                    is_official_store, product_category, categories_json, category_id
-            FROM dim_products
+            FROM de_lakehouse.bronze_dim_products
             """
         )
         for parent, title, raw_store, brand, is_official, prod_cat, cats_json, cat_id in cur.fetchall():
@@ -276,7 +276,7 @@ def process_raw_payload(
     if prod is None:
         return None, _dlq(
             "ERR_ORPHAN_PARENT_ASIN",
-            f"parent_asin='{parent_asin}' không tồn tại trong dim_products.",
+            f"parent_asin='{parent_asin}' không tồn tại trong de_lakehouse.bronze_dim_products.",
             rec,
         )
 

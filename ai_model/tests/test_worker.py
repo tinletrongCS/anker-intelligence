@@ -102,7 +102,8 @@ def test_message_key_must_match_review_key(taxonomy, request_payload):
 
 
 def test_model_failures_are_results_with_error_never_empty_success(taxonomy, request_payload):
-    backend = ScriptedBackend("not json at all", LLMRequestError(400, "context too long"))
+    # JSON hỏng được gọi lại 1 lần (core.malformed_json_retries) trước khi thành invalid_output
+    backend = ScriptedBackend("not json at all", "not json at all", LLMRequestError(400, "context too long"))
     transport = ListTransport([msg(request_payload, ref=1), msg(request_payload, ref=2)])
     run_worker(core(taxonomy, backend), transport)
     statuses = [json.loads(o.value) for o in transport.published]

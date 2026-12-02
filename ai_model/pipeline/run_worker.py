@@ -28,6 +28,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import yaml
@@ -69,6 +70,9 @@ def llm_target_env(
     elif t.get("api_key_required"):
         raise ValueError(f"target {name!r} cần API key trong biến môi trường {key_env}")
     env["ABSA_LLM_TARGET"] = name
+    env.setdefault("ABSA_WORKER_CONCURRENCY", str(t.get("concurrency", 1)))
+    for key, value in (t.get("serve_env") or {}).items():
+        env.setdefault(key, str(value))
     return env
 
 
@@ -158,9 +162,10 @@ def _make_llm_backend(
     settings = load_settings(environ=env)
     client = ChatClient(settings.llm)
     server: _VllmServer | None = None
-    if launch and env.get("ABSA_LLM_TARGET", "local") != "local":
+    if launch and urlparse(settings.llm.base_url).hostname not in ("127.0.0.1", "localhost"):
         client.close()
-        raise ValueError("--launch chỉ dùng với --llm-target local (server do owner chạy scripts.share_llm)")
+        raise ValueError("--launch chỉ dùng với target chạy vLLM trên máy này (local, colab); "
+                         "server do owner chạy scripts.share_llm")
     if launch:
         log_path = (log_dir / "vllm_server.log") if log_dir else Path(tempfile.gettempdir()) / "absa_vllm_server.log"
         server = _VllmServer(log_path, env)
@@ -181,6 +186,25 @@ def _make_llm_backend(
             server.stop()
         raise
     return client, client, server
+
+
+def _progress(args: argparse.Namespace, total: int | None, desc: str):
+    """tqdm (stderr) cập nhật sau mỗi kết quả: số review đã xong, tốc độ, ETA, phân bố status."""
+    if args.no_progress:
+        return None, None
+    from collections import Counter
+
+    from tqdm import tqdm
+
+    bar = tqdm(total=total, desc=desc, unit="review", dynamic_ncols=True, smoothing=0.05)
+    counts: Counter = Counter()
+
+    def on_outcome(_message, outcome) -> None:
+        counts[outcome.status] += 1
+        bar.update(1)
+        bar.set_postfix(dict(counts), refresh=False)
+
+    return bar, on_outcome
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -205,8 +229,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--max-messages", type=int, default=None)
     parser.add_argument(
-        "--concurrency", type=int, default=1, help="Số request gửi đồng thời tới model (= max_num_seqs của vLLM)"
+        "--concurrency", type=int, default=None,
+        help="Số request chạy đồng thời tới model (= max_num_seqs của vLLM). Mặc định: concurrency của --llm-target",
     )
+    parser.add_argument("--no-progress", action="store_true", help="Tắt thanh tiến độ tqdm")
     parser.add_argument("--daemon", action="store_true", help="Poll liên tục tới khi Ctrl+C hoặc gặp LLMTransientError")
     parser.add_argument("--poll-timeout-ms", type=int, default=1000)
     parser.add_argument("--max-empty-polls", type=int, default=3)
@@ -218,13 +244,15 @@ def main(argv: list[str] | None = None) -> int:
     env = llm_target_env(args.llm_target) if args.backend == "vllm" else dict(os.environ)
     settings = load_settings(environ=env)
     ps_id = settings.prediction_set.prediction_set_id
+    if args.concurrency is None:
+        args.concurrency = int(env.get("ABSA_WORKER_CONCURRENCY", "1"))
     out_dir = Path(args.out_dir) if args.out_dir else None
 
     if args.mode == "jsonl":
         if not args.input_jsonl or out_dir is None:
             raise ValueError("--mode jsonl bắt buộc phải truyền cả --input-jsonl và --out-dir")
 
-    backend = client = server = consumer = producer = None
+    backend = client = server = consumer = producer = bar = None
     try:
         backend, client, server = _make_llm_backend(
             args.backend,
@@ -238,7 +266,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "jsonl":
             assert out_dir is not None
             transport = JsonlRequestTransport(Path(args.input_jsonl), out_dir)
-            stats = run_worker(core, transport, max_messages=args.max_messages, concurrency=args.concurrency)
+            total = transport.remaining if args.max_messages is None else min(transport.remaining, args.max_messages)
+            bar, on_outcome = _progress(args, total, f"ABSA jsonl x{args.concurrency}")
+            stats = run_worker(core, transport, max_messages=args.max_messages, concurrency=args.concurrency,
+                               on_outcome=on_outcome)  # fmt: skip
         else:
             topics = tuple(t.strip() for t in args.request_topics.split(",") if t.strip())
             if not topics:
@@ -255,7 +286,9 @@ def main(argv: list[str] | None = None) -> int:
                 poll_timeout_ms=args.poll_timeout_ms,
                 max_empty_polls=None if args.daemon else args.max_empty_polls,
             )
-            stats = run_worker(core, transport, max_messages=args.max_messages, concurrency=args.concurrency)
+            bar, on_outcome = _progress(args, args.max_messages, f"ABSA kafka x{args.concurrency}")
+            stats = run_worker(core, transport, max_messages=args.max_messages, concurrency=args.concurrency,
+                               on_outcome=on_outcome)  # fmt: skip
 
         summary = {
             "mode": args.mode,
@@ -269,6 +302,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2, ensure_ascii=False))
         return 0 if stats.stopped_on_transient is None else 1
     finally:
+        if bar is not None:
+            bar.close()
         if producer is not None:
             producer.close()
         if consumer is not None:
