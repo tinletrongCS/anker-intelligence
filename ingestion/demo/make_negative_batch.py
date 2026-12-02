@@ -60,8 +60,10 @@ NEGATIVE: dict[str, list[tuple[float, str, str]]] = {
     ],
 }
 
-# parent_asin Anker thật theo ngành (dim_products.csv)
-PARENTS = {
+# parent_asin dự phòng theo ngành — CHỈ Anker chính hãng.
+# Khi có output_csv/dim_products.csv, script tự lọc lại từ dim và kiểm chứng:
+# parent nào trong dim mà brand không phải Anker sẽ bị loại + báo lỗi ngay.
+FALLBACK_PARENTS = {
     "wired_charger": "B004YHLGA8",
     "power_bank": "B005NF5NTK",
     "wireless_charger": "B00BHSDEDO",
@@ -69,12 +71,47 @@ PARENTS = {
     "phone_case": "B00WTOZVAE",
 }
 
+DIM_CSV = Path(__file__).resolve().parents[1] / "output_csv" / "dim_products.csv"
+
+
+def anker_parents() -> dict[str, str]:
+    """Trả {category_id: parent_asin} — chỉ sản phẩm brand_normalized == Anker."""
+    if not DIM_CSV.exists():
+        print(f"[warn] Không thấy {DIM_CSV} — dùng parent Anker dự phòng đã kiểm chứng.")
+        return dict(FALLBACK_PARENTS)
+
+    import csv
+
+    rows = list(csv.DictReader(DIM_CSV.open(encoding="utf-8-sig")))
+    brand_of = {
+        (r.get("parent_asin") or "").strip().upper(): (r.get("brand_normalized") or "").strip()
+        for r in rows
+    }
+    anker_by_cat: dict[str, str] = {}
+    for r in rows:
+        cat = (r.get("category_id") or "").strip()
+        parent = (r.get("parent_asin") or "").strip().upper()
+        if cat in NEGATIVE and parent and brand_of.get(parent) == "Anker":
+            anker_by_cat.setdefault(cat, parent)
+
+    parents: dict[str, str] = {}
+    for cat in NEGATIVE:
+        parent = anker_by_cat.get(cat) or FALLBACK_PARENTS[cat].upper()
+        brand = brand_of.get(parent)
+        assert brand in (None, "Anker"), (
+            f"parent {parent} ({cat}) có brand={brand!r} trong dim — không phải Anker, dừng."
+        )
+        parents[cat] = parent
+    print(f"[ok] Lọc brand từ dim: chỉ Anker — {parents}")
+    return parents
+
 
 def main() -> int:
+    parents = anker_parents()
     lines: list[str] = []
     i = 0
     for category, comments in NEGATIVE.items():
-        parent = PARENTS[category]
+        parent = parents[category]
         for rating, title, text in comments:
             i += 1
             ev = {
@@ -84,7 +121,7 @@ def main() -> int:
                 "is_test": False,
                 "rating": rating,
                 "title": title,
-                "text": text,
+                "text": text.replace('"', "'"),
                 "images": [],
                 "asin": f"B0DEMO{i:04d}",
                 "parent_asin": parent,
