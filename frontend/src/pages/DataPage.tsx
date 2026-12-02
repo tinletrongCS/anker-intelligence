@@ -20,10 +20,15 @@ import { useModalParam, useSearchState } from '../lib/useSearchState';
 
 type Category = Taxonomy['categories'][number];
 type Aspect = Taxonomy['aspects'][number];
+const activityColumns = [
+  ['mention_count', 'Đánh giá đề cập'],
+  ['positive_count', 'Đánh giá tích cực'],
+  ['negative_count', 'Đánh giá tiêu cực'],
+] as const;
 
 type TaxonomyActivity = {
   categories: { category_id: string; review_count: number; pending_count: number }[];
-  mentions: Omit<MatrixItem, 'negative_rate'>[];
+  mentions: (Omit<MatrixItem, 'negative_rate'> & { positive_count: number })[];
 };
 
 export function DataPage() {
@@ -293,6 +298,10 @@ function TaxonomyDetail({
         }));
 
   const countOf = (row: DetailRow) => (mentions ? (mentions.get(`${row.categoryId}|${row.aspectId}`) ?? null) : undefined);
+  const metric = (row: DetailRow, key: typeof activityColumns[number][0]) => {
+    const counts = countOf(row);
+    return counts === null ? 0 : counts?.[key] ?? null;
+  };
   const totalMentions = mentions ? rows.reduce((sum, row) => sum + (countOf(row)?.mention_count ?? 0), 0) : null;
   const pending = categoryStats?.pending_count;
 
@@ -310,7 +319,11 @@ function TaxonomyDetail({
           {category ? <CategoryTag id={category.category_id} /> : <span className="code">{aspect?.aspect_id}</span>}
           {category && <span className="code">{category.category_id}</span>}
           {category && <CountBadge value={activity.data ? categoryStats?.review_count ?? 0 : null} unit="đánh giá" />}
-          <CountBadge value={totalMentions} unit="lượt nhắc khía cạnh" emptyText="Chưa có nhãn AI" />
+          <span title={category
+            ? 'Một đánh giá nhắc đến hai khía cạnh được tính là hai lượt đề cập.'
+            : 'Mỗi đánh giá nhắc đến khía cạnh này được tính một lần.'}>
+            <CountBadge value={totalMentions} unit="lượt đề cập" />
+          </span>
           {pending != null && pending > 0 && <CountBadge value={pending} unit="chờ AI" tone="pending" />}
         </>
       }
@@ -346,7 +359,7 @@ function TaxonomyDetail({
         rowKey={(r) => r.id}
         layout="fixed"
         rowHeight={category ? 60 : 48}
-        minWidth={category ? 820 : 560}
+        minWidth={category ? 990 : 820}
         columns={[
           {
             key: 'name',
@@ -376,29 +389,14 @@ function TaxonomyDetail({
                 },
               ]
             : []),
-          {
-            key: 'mentions',
-            header: 'Đánh giá nhắc tới',
-            width: 150,
-            sortValue: (r) => countOf(r)?.mention_count ?? 0,
-            render: (r) => (
-              <CountBadge value={countOf(r) === undefined ? null : (countOf(r)?.mention_count ?? 0)} unit="đánh giá" emptyText="Chưa có" />
-            ),
-          },
-          {
-            key: 'negative',
-            header: 'Lượt chê',
-            width: 110,
-            sortValue: (r) => countOf(r)?.negative_count ?? 0,
-            render: (r) => (
-              <CountBadge
-                value={countOf(r) === undefined ? null : (countOf(r)?.negative_count ?? 0)}
-                unit="chê"
-                tone="negative"
-                emptyText="0"
-              />
-            ),
-          },
+          ...activityColumns.map(([key, header]) => ({
+            key,
+            header,
+            numeric: true,
+            width: 145,
+            sortValue: (r: DetailRow) => metric(r, key),
+            render: (r: DetailRow) => number(metric(r, key)),
+          })),
           {
             key: 'go',
             header: '',

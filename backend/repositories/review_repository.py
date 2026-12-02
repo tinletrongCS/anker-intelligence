@@ -105,6 +105,7 @@ def taxonomy_activity(db: Session, prediction_set_id: str | None):
             current.c.category_id,
             AbsaAspect.aspect_id,
             func.count().label("mention_count"),
+            func.count().filter(AbsaAspect.sentiment == "positive").label("positive_count"),
             func.count().filter(AbsaAspect.sentiment == "negative").label("negative_count"),
         )
         .join_from(current, AbsaAspect, AbsaAspect.prediction_id == current.c.prediction_id)

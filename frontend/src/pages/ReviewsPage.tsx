@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 
 import type { Page, Prediction, Product, Review } from '../api/types';
@@ -265,16 +265,27 @@ export function ReviewsPage() {
  */
 export function AiResult({ status: value, predictions }: { status: string; predictions: Prediction[] }) {
   const labels = useLabels();
+  const popoverId = useId();
   if (value !== 'ok') return <StatusBadge value={value} />;
   if (predictions.length === 0) return <span className="muted">Không nhắc khía cạnh nào</span>;
-  const tip = predictions.map((p) => `${labels.aspect(p.aspect_id)}: ${sentiment(p.sentiment)}`).join('\n');
+  const badge = (p: Prediction) => {
+    const text = `${labels.aspect(p.aspect_id)} · ${sentiment(p.sentiment)}`;
+    return <span key={p.aspect_id} className={`badge ${p.sentiment}`} title={text}>{text}</span>;
+  };
   return (
-    <Truncate tip={tip} className="chips-inline">
-      {predictions.map((p) => (
-        <span key={p.aspect_id} className={`badge ${p.sentiment}`}>
-          {labels.aspect(p.aspect_id)} · {sentiment(p.sentiment)}
-        </span>
-      ))}
-    </Truncate>
+    <div className="ai-result">
+      {badge(predictions[0])}
+      {predictions.length > 1 && (
+        <>
+          <button type="button" className="ai-result-more" popoverTarget={popoverId}
+            aria-label={`Xem tất cả ${predictions.length} khía cạnh`}
+            onClick={(event) => event.stopPropagation()}>…</button>
+          <div id={popoverId} popover="auto" role="tooltip" className="ai-result-popover"
+            onClick={(event) => event.stopPropagation()}>
+            <div className="chips">{predictions.map(badge)}</div>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

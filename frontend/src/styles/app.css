@@ -1296,6 +1296,49 @@ a.heat-cell:hover {
   gap: 4px;
 }
 
+.ai-result {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ai-result > .badge {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-result-more {
+  flex: none;
+  width: 26px;
+  height: 24px;
+  border: 1px solid var(--mb-border);
+  border-radius: 4px;
+  background: var(--mb-bg);
+  color: var(--mb-text-secondary);
+  cursor: pointer;
+}
+
+.ai-result-more:hover, .ai-result-more:focus-visible {
+  color: var(--mb-brand-strong);
+  border-color: currentColor;
+}
+
+.ai-result-popover {
+  inset: auto;
+  position-area: top span-left;
+  justify-self: end;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  margin: 4px 0;
+  width: max-content;
+  max-width: min(360px, 92vw);
+  padding: 10px;
+  border: 1px solid var(--mb-border);
+  border-radius: 6px;
+  background: var(--mb-bg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+}
+
 .evidence {
   border-radius: 3px;
   padding: 0 2px;
