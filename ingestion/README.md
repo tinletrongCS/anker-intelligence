@@ -94,6 +94,39 @@ python src/spark_job1_cleaning.py --dim-csv output_csv/dim_products.csv
 > Windows: khuyến nghị Python 3.11 + `pyspark>=3.5,<4.0` (khớp DE).
 > Python 3.13 + Spark 4.x có thể crash Python worker UDF trên Windows.
 
+### Tách script Bronze / Silver
+
+| Script | Vai trò | Kịch bản |
+|---|---|---|
+| `src/bronze_ingest.py` | Raw JSONL → **Bronze** (`reviews.raw.v1`) | `--mode backfill` = lịch sử 85%; `--mode replay` = streaming theo đợt (15% mới) |
+| `src/silver_backfill.py` | **Bronze → Silver**, chạy 1 lần rồi dừng (`availableNow`) | Nạp lịch sử vào `de_lakehouse.silver_reviews_clean` |
+| `src/silver_streaming.py` | **Bronze → Silver**, chạy liên tục (`processingTime`) | Dữ liệu mới chảy vào Silver theo micro-batch |
+
+Cả 2 script Silver dùng chung engine `spark_job1_cleaning.py` + luật làm sạch
+`common_config.py`/`spark_cleaning.py`. Lọc brand ở logic chính
+(`is_silver_clean_eligible`): chỉ Anker chính hãng + đúng 5 ngành taxonomy v2
+vào Silver clean; hãng thứ 3 → `silver_reviews_filtered`; lỗi → `pipeline.dlq.v1`.
+
+```powershell
+# 1) Bronze — lịch sử (85%, ~170k) / streaming theo đợt (15%)
+python src/bronze_ingest.py --mode backfill --reviews-file ..\Bigdata\data\raw\raw_reviews_sample.jsonl
+python src/bronze_ingest.py --mode replay --batch-size 500 --interval-sec 15 --max-batches 5
+
+# 2a) Silver — lịch sử (chạy xong dừng)
+python src/silver_backfill.py --dim-csv output_csv/dim_products.csv
+
+# 2b) Silver — streaming liên tục (Ctrl+C để dừng)
+python src/silver_streaming.py --dim-csv output_csv/dim_products.csv
+```
+
+> An toàn chạy lại: mọi ghi PG đều `ON CONFLICT DO UPDATE` theo
+> `review_id`/`review_key`, không reset `analysis_status` — backfill lại
+> không nhân bản, không phá Silver hiện có. Đã kiểm chứng 02/12/2026:
+> backfill 170k → cleaned 168.326, Silver 157.286 → 157.416 dòng,
+> filtered 11.318, DLQ không tăng, phát hiện 773 revision.
+> Trên Windows chạy Spark qua Docker (`spark:3.5.7-python3`), xem
+> `tests/run_silver_backfill_pg_docker.sh` và `tests/run_silver_streaming_smoke_docker.sh`.
+
 ## Chạy (đường cũ / các bước còn lại)
 
 ```powershell
