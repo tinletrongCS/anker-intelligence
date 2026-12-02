@@ -98,10 +98,11 @@ def test_taxonomy_activity_matches_review_drilldown_without_gold(client, db):
         filters = {"category_id": row["category_id"], "aspect_id": row["aspect_id"]}
         matches = fetch_all(client, f"{API}/reviews", **filters)
         assert row["mention_count"] == len(matches)
-        assert row["negative_count"] == sum(
-            any(p["aspect_id"] == row["aspect_id"] and p["sentiment"] == "negative" for p in review["predictions"])
-            for review in matches
-        )
+        for sentiment in ("positive", "negative"):
+            assert row[f"{sentiment}_count"] == sum(
+                any(p["aspect_id"] == row["aspect_id"] and p["sentiment"] == sentiment for p in review["predictions"])
+                for review in matches
+            )
     for row in activity["categories"]:
         reviews = fetch_all(client, f"{API}/reviews", category_id=row["category_id"])
         assert row["review_count"] == len(reviews)

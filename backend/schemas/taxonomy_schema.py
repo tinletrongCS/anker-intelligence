@@ -35,6 +35,7 @@ class AspectActivity(BaseModel):
     category_id: str
     aspect_id: str
     mention_count: int
+    positive_count: int
     negative_count: int
 
 
