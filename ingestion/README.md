@@ -53,18 +53,56 @@ Gold (R2) = silver_clean  LEFT JOIN  silver_absa
 | `absa.requests.bulk.v1` / `live.v1` | Hàng đợi AI |
 | `absa.results.v1` | Kết quả AI |
 
-## Chạy
+## Spark Job 1 — Structured Streaming (thay cleaning_consumer)
+
+```text
+reviews.raw.v1
+  -> parse + validate        lỗi -> pipeline.dlq.v1
+  -> clean                   HTML / star-title / URL / email / SĐT
+  -> normalize               UTC, brand chính hãng theo store
+  -> deduplicate             review_id + watermark(ingest_timestamp)
+  -> category mapping        taxonomy v2 — 5 ngành
+  -> revision detection      content_hash = md5(text)
+  -> silver_reviews_clean + silver.anker.reviews.clean.v1
+  -> absa.requests.*.v1 (chỉ khi has_text)
+```
+
+Giữ nguyên luật làm sạch: Spark UDF gọi `src/spark_cleaning.py`, dùng chung
+`common_config.py` với consumer cũ. Watermark đặt trên `ingest_timestamp`
+(không dùng timestamp review lịch sử 2006–2023, tránh rớt backfill).
+`cleaning_consumer.py` giữ lại để rollback — không chạy 2 cái cùng lúc.
 
 ```powershell
-cd ingestion   # hoặc Bigdata root nếu chạy từ repo DI
+cd ingestion
 
-# Terminal 1 — clean → silver_clean + absa requests
-python src/cleaning_consumer.py
+# Smoke test không cần Kafka/PG (Spark trên JSONL mẫu)
+python tests/make_spark_smoke.py
+python src/spark_job1_cleaning.py --source file `
+  --input data/spark_smoke/raw.jsonl `
+  --dim-csv output_csv/dim_products.csv `
+  --sink file --output-dir data/spark_smoke_out
 
-# Terminal 2 — raw in
+# Chạy thật: Kafka -> PG + Kafka (Structured Streaming, availableNow = hết rồi dừng)
+python src/spark_job1_cleaning.py `
+  --dim-csv output_csv/dim_products.csv `
+  --trigger availableNow
+
+# Chạy liên tục
+python src/spark_job1_cleaning.py --dim-csv output_csv/dim_products.csv
+```
+
+> Windows: khuyến nghị Python 3.11 + `pyspark>=3.5,<4.0` (khớp DE).
+> Python 3.13 + Spark 4.x có thể crash Python worker UDF trên Windows.
+
+## Chạy (đường cũ / các bước còn lại)
+
+```powershell
+cd ingestion
+
+# Terminal 1 — raw in
 python src/kafka_producer.py --mode backfill
 
-# Terminal 3 — khi R3 đã đẩy absa.results.v1
+# Terminal 2 — khi R3 đã đẩy absa.results.v1
 python src/absa_results_consumer.py
 
 # CSV bàn giao DE (vẫn dùng được)
