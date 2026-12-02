@@ -10,3 +10,7 @@ tqdm>=4.66.0
 confluent-kafka>=2.6.0
 psycopg2-binary>=2.9.10
 python-dotenv>=1.0.1
+
+# Spark Job 1: Structured Streaming (thay cleaning_consumer.py)
+# Khớp data_engineer/requirements.txt (pyspark>=3.5,<4.0) — chạy bằng Python 3.11 khuyến nghị.
+pyspark>=3.5.0,<4.0.0
