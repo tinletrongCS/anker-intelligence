@@ -1209,6 +1209,51 @@ a.heat-cell:hover {
   color: var(--mb-text-secondary);
 }
 
+.aspect-matrix {
+  table-layout: fixed;
+}
+
+.aspect-matrix th,
+.aspect-matrix th.num {
+  white-space: normal;
+  text-align: center;
+  height: 56px;
+}
+
+.aspect-matrix th:first-child,
+.aspect-matrix td:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--mb-bg);
+  text-align: left;
+  z-index: 1;
+}
+
+.aspect-matrix th:first-child {
+  z-index: 2;
+}
+
+.aspect-matrix .heat-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  height: 72px;
+  text-align: center;
+}
+
+.aspect-matrix .heat-cell small {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.aspect-matrix .matrix-empty {
+  background: var(--mb-bg-page);
+  color: var(--mb-text-tertiary);
+  font-weight: 400;
+}
+
 .mini-bar {
   display: flex;
   align-items: center;
@@ -1277,6 +1322,26 @@ a.heat-cell:hover {
 .badge.pending {
   background: var(--mb-pending-bg);
   color: var(--mb-pending-text);
+}
+
+.badge.priority-urgent {
+  background: var(--mb-danger-bg);
+  color: #b33a3f;
+}
+
+.badge.priority-act {
+  background: var(--mb-warning-bg);
+  color: #a6541a;
+}
+
+.badge.priority-watch {
+  background: var(--mb-pending-bg);
+  color: var(--mb-pending-text);
+}
+
+.badge.priority-insufficient {
+  background: var(--mb-neutral-bg);
+  color: var(--mb-text-secondary);
 }
 
 /* Số lượng có dữ liệu: xanh lá. Bằng 0 thì dùng .badge mặc định (xám) */

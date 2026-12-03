@@ -1,7 +1,7 @@
 import { Fragment, type CSSProperties } from 'react';
 
-import type { Prediction } from '../api/types';
-import { alertStatus, number, sentiment, status } from '../lib/format.mjs';
+import type { AlertPriority, Prediction } from '../api/types';
+import { number, priorityLabel, sentiment, status } from '../lib/format.mjs';
 import { highlightEvidence } from '../lib/highlight.mjs';
 import { categoryColor, categoryIcon, useLabels } from '../lib/labels';
 import { Icon } from './Icon';
@@ -64,8 +64,8 @@ export function StatusBadge({ value }: { value: string }) {
   return <span className={`badge ${value}`}>{status(value)}</span>;
 }
 
-export function AlertBadge({ value }: { value: string }) {
-  return <span className={`badge ${value}`}>{alertStatus(value)}</span>;
+export function PriorityBadge({ value }: { value: AlertPriority }) {
+  return <span className={`badge priority-${value}`}>{priorityLabel(value)}</span>;
 }
 
 export function SentimentChips({ predictions }: { predictions: Prediction[] }) {
