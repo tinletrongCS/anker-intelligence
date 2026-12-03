@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-import { clearApiCache, useAllPages, useApi } from '../api/useApi';
-import type { Alert, AspectTrend, MatrixItem, Overview, ReviewTrend } from '../api/types';
+import { clearApiCache, useApi } from '../api/useApi';
+import type { Alert, AlertPageData, AspectTrend, MatrixItem, Overview, ReviewTrend } from '../api/types';
 import { EChart, type ChartClick } from '../charts/EChart';
 import { barChart, COLORS, donutChart, lineTrendChart, rowChart, statusComboChart } from '../charts/options';
 import { useBreadcrumbs } from '../components/AppShell';
@@ -38,8 +38,7 @@ export function OverviewDashboard() {
 
   const overview = useApi<Overview>('/overview', { category_id: category });
   const reviewTrend = useApi<ReviewTrend>('/trends/reviews', { category_id: category, window: filters.window });
-  // Đủ mọi trang để số "Xem tất cả N mục" đúng
-  const alerts = useAllPages<Alert>('/alerts', { category_id: category });
+  const alerts = useApi<AlertPageData>(tab === 'tong-quan' ? '/alerts' : null, { category_id: category, window: filters.window, limit: 6 });
   const matrix = useApi<{ items: MatrixItem[] }>(tab === 'khia-canh' ? '/aspects/matrix' : null, {
     category_id: category,
   });
@@ -161,7 +160,7 @@ function OverviewTab({
 }: {
   overview: ReturnType<typeof useApi<Overview>>;
   reviewTrend: ReturnType<typeof useApi<ReviewTrend>>;
-  alerts: ReturnType<typeof useAllPages<Alert>>;
+  alerts: ReturnType<typeof useApi<AlertPageData>>;
   category: string;
   windowType: string;
   onComplaintClick: (aspectId: string) => void;
@@ -173,7 +172,7 @@ function OverviewTab({
     data && !overview.loading && !complaints.length ? '/reviews' : null,
     { sentiment: 'negative', category_id: category, limit: 1 },
   );
-  const periodAlerts = (alerts.data?.items ?? []).filter((a) => a.window_type === windowType);
+  const periodAlerts = alerts.data?.items ?? [];
   const alertParams = new URLSearchParams({ window: windowType });
   if (category) alertParams.set('category_id', category);
   const alertsLink = `/alerts?${alertParams}`;
@@ -325,7 +324,7 @@ function OverviewTab({
         isEmpty={() => periodAlerts.length === 0}
         emptyText="Chưa có mục theo dõi trong bản Gold này cho kỳ đã chọn"
       >
-        {() => <AlertTable items={periodAlerts.slice(0, 6)} total={periodAlerts.length} alertsLink={alertsLink} />}
+        {() => <AlertTable items={periodAlerts} total={alerts.data?.total_count ?? 0} alertsLink={alertsLink} />}
       </Card>
     </div>
   );

@@ -98,6 +98,7 @@ export type Alert = {
   alert_id: number;
   category_id: string;
   product_uid: string | null;
+  product_name?: string | null;
   aspect_id: string;
   window_type: string;
   window_start: string;
@@ -107,6 +108,11 @@ export type Alert = {
   baseline: number | null;
   status: 'emerging' | 'watch' | 'insufficient_sample';
   reason: string;
+};
+
+export type AlertPageData = Page<Alert> & {
+  total_count: number;
+  status_counts: Record<Alert['status'], number>;
 };
 
 export type Taxonomy = {
