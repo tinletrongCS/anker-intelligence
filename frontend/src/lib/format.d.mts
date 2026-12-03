@@ -7,4 +7,6 @@ export function shortDate(value: string | null | undefined): string;
 export function status(value: string): string;
 export function sentiment(value: string): string;
 export function alertStatus(value: string): string;
+export function priorityLabel(value: string): string;
+export function alertAction(value: string): string;
 export function windowLabel(value: string): string;

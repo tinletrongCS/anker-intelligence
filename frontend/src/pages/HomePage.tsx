@@ -15,7 +15,7 @@ const ENTRIES: { to: string; icon: IconName; title: string; description: string 
   { to: '/dashboard?tab=khia-canh', icon: 'dashboard', title: 'Khía cạnh theo nhóm sản phẩm', description: 'Bảng tỷ lệ chê nhóm × khía cạnh' },
   { to: '/products', icon: 'table', title: 'Sản phẩm', description: 'Danh sách sản phẩm và độ phủ AI' },
   { to: '/reviews', icon: 'comment', title: 'Đánh giá khách hàng', description: 'Tìm đánh giá kèm bằng chứng của nhãn AI' },
-  { to: '/alerts', icon: 'bell', title: 'Cảnh báo phàn nàn', description: 'Khía cạnh có tỷ lệ chê tăng' },
+  { to: '/alerts', icon: 'bell', title: 'Việc cần làm', description: 'Kiểm tra gấp, cần xử lý và theo dõi phản hồi khách hàng' },
   { to: '/data', icon: 'database', title: 'Danh mục & tình trạng dữ liệu', description: 'Taxonomy, mốc cập nhật, phiên bản AI' },
 ];
 

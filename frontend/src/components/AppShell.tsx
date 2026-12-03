@@ -27,7 +27,7 @@ const NAV: { section?: string; items: { to: string; label: string; icon: IconNam
       { to: '/dashboard', label: 'Tổng quan đánh giá', icon: 'dashboard' },
       { to: '/products', label: 'Sản phẩm', icon: 'table' },
       { to: '/reviews', label: 'Đánh giá khách hàng', icon: 'comment' },
-      { to: '/alerts', label: 'Cảnh báo phàn nàn', icon: 'bell' },
+      { to: '/alerts', label: 'Việc cần làm', icon: 'bell' },
     ],
   },
   { section: 'Dữ liệu', items: [{ to: '/data', label: 'Danh mục & tình trạng', icon: 'database' }] },

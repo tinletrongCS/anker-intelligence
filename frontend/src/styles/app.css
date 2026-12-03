@@ -1209,6 +1209,51 @@ a.heat-cell:hover {
   color: var(--mb-text-secondary);
 }
 
+.aspect-matrix {
+  table-layout: fixed;
+}
+
+.aspect-matrix th,
+.aspect-matrix th.num {
+  white-space: normal;
+  text-align: center;
+  height: 56px;
+}
+
+.aspect-matrix th:first-child,
+.aspect-matrix td:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--mb-bg);
+  text-align: left;
+  z-index: 1;
+}
+
+.aspect-matrix th:first-child {
+  z-index: 2;
+}
+
+.aspect-matrix .heat-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  height: 72px;
+  text-align: center;
+}
+
+.aspect-matrix .heat-cell small {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.aspect-matrix .matrix-empty {
+  background: var(--mb-bg-page);
+  color: var(--mb-text-tertiary);
+  font-weight: 400;
+}
+
 .mini-bar {
   display: flex;
   align-items: center;
@@ -1279,6 +1324,26 @@ a.heat-cell:hover {
   color: var(--mb-pending-text);
 }
 
+.badge.priority-urgent {
+  background: var(--mb-danger-bg);
+  color: #b33a3f;
+}
+
+.badge.priority-act {
+  background: var(--mb-warning-bg);
+  color: #a6541a;
+}
+
+.badge.priority-watch {
+  background: var(--mb-pending-bg);
+  color: var(--mb-pending-text);
+}
+
+.badge.priority-insufficient {
+  background: var(--mb-neutral-bg);
+  color: var(--mb-text-secondary);
+}
+
 /* Số lượng có dữ liệu: xanh lá. Bằng 0 thì dùng .badge mặc định (xám) */
 .badge.count {
   background: var(--mb-success-bg);
@@ -1298,45 +1363,16 @@ a.heat-cell:hover {
 
 .ai-result {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
 }
 
 .ai-result > .badge {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ai-result-more {
-  flex: none;
-  width: 26px;
-  height: 24px;
-  border: 1px solid var(--mb-border);
-  border-radius: 4px;
-  background: var(--mb-bg);
-  color: var(--mb-text-secondary);
-  cursor: pointer;
-}
-
-.ai-result-more:hover, .ai-result-more:focus-visible {
-  color: var(--mb-brand-strong);
-  border-color: currentColor;
-}
-
-.ai-result-popover {
-  inset: auto;
-  position-area: top span-left;
-  justify-self: end;
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-  margin: 4px 0;
-  width: max-content;
-  max-width: min(360px, 92vw);
-  padding: 10px;
-  border: 1px solid var(--mb-border);
-  border-radius: 6px;
-  background: var(--mb-bg);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .evidence {
