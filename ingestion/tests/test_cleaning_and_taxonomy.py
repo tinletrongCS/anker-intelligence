@@ -189,7 +189,7 @@ class TestSilverHandoff(unittest.TestCase):
         silver_q = build_silver_clean_record(quoted)
         req_q = build_absa_request(silver_q)
         assert req_q is not None
-        self.assertEqual(req_q["text"], "Bad. Does 'NOT' work with pixel")  # AI không nhận dấu "
+        self.assertEqual(req_q["text"], 'Bad. Does "NOT" work with pixel')  # request mang text gốc; AI core lo dấu "
         self.assertIn('"NOT"', silver_q["full_text_for_nlp"])  # Silver giữ nguyên text gốc
         self.assertEqual(silver_q["content_hash"], compute_content_hash('Bad. Does "NOT" work with pixel'))
 
@@ -199,7 +199,7 @@ class TestSilverHandoff(unittest.TestCase):
                   "full_text_for_nlp": 'Great "cable"', "review_text_clean": ""}
         req = build_absa_request(silver)
         assert req is not None
-        self.assertEqual(req["text"], "Great 'cable'")
+        self.assertEqual(req["text"], 'Great "cable"')
         self.assertIsNone(build_absa_request({**silver, "full_text_for_nlp": "  ", "review_text_clean": ""}))
 
 

@@ -719,15 +719,6 @@ def build_silver_clean_record(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def text_for_absa_model(text: str) -> str:
-    """Text gửi AI: đổi dấu " thành '.
-
-    Model E1 chép evidence nguyên văn nhưng không escape " trong JSON -> output hỏng (invalid_output, 25/28 lỗi
-    production 2026-12-02). Chỉ đổi text trong request; Silver, content_hash và text hiển thị giữ nguyên dấu ".
-    """
-    return text.replace('"', "'")
-
-
 def build_absa_request(silver_row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """absa_request_v1 — khi có text cho NLP (full_text_for_nlp, không có thì review_text_clean).
 
@@ -742,7 +733,7 @@ def build_absa_request(silver_row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "review_key": silver_row["review_key"],
         "content_hash": silver_row["content_hash"],
         "category_id": silver_row["category_id"],
-        "text": text_for_absa_model(text),
+        "text": text,  # text gốc; AbsaCore tự xử lý dấu " (ai_model/src/preprocess.quote_safe_text)
         "prediction_set_id": None,
         "event_id": silver_row.get("event_id"),
         "ingest_mode": silver_row.get("ingest_mode") or "backfill",

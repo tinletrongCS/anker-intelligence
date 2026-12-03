@@ -121,7 +121,7 @@ def main() -> int:
                 "is_test": False,
                 "rating": rating,
                 "title": title,
-                "text": text.replace('"', "'"),
+                "text": text,  # text gốc, giống build_absa_request
                 "images": [],
                 "asin": f"B0DEMO{i:04d}",
                 "parent_asin": parent,
