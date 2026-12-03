@@ -17,6 +17,7 @@ export type Column<T> = {
 };
 
 const PAGE_SIZES = [10, 25, 50, 100];
+export type TableSort = { key: string; dir: 1 | -1 } | null;
 
 /**
  * Bảng kiểu Metabase: tiêu đề đậm màu phụ, dòng mảnh, số căn phải, bấm tiêu đề để sắp xếp.
@@ -39,6 +40,8 @@ export function DataTable<T>({
   rowHeight,
   minWidth,
   activeRowKey,
+  sort: externalSort,
+  onSortChange,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -57,13 +60,16 @@ export function DataTable<T>({
   minWidth?: number;
   /** Hàng đang mở (vd. trong modal) được tô nổi */
   activeRowKey?: string | null;
+  sort?: TableSort;
+  onSortChange?: (sort: TableSort) => void;
 }) {
-  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
+  const [localSort, setSort] = useState<TableSort>(null);
+  const sort = externalSort === undefined ? localSort : externalSort;
   const [pageSize, setPageSize] = useState(defaultPageSize);
   const [page, setPage] = useState(0);
 
   const sorted = useMemo(() => {
-    if (!sort) return rows;
+    if (!sort || onSortChange) return rows;
     const column = columns.find((c) => c.key === sort.key);
     if (!column?.sortValue) return rows;
     return [...rows].sort((a, b) => {
@@ -75,7 +81,7 @@ export function DataTable<T>({
       if (typeof va === 'string' && typeof vb === 'string') return va.localeCompare(vb, 'vi') * sort.dir;
       return (va < vb ? -1 : 1) * sort.dir;
     });
-  }, [rows, columns, sort]);
+  }, [rows, columns, sort, onSortChange]);
 
   // Ít hơn một trang thì không hiện nút phân trang. So với min(...) để người dùng đã đổi số dòng vẫn đổi lại được.
   const paginating = paginate && rows.length > Math.min(pageSize, defaultPageSize);
@@ -88,10 +94,11 @@ export function DataTable<T>({
   const signature = `${rows.length}:${rows[0] ? rowKey(rows[0]) : ''}:${sort?.key ?? ''}:${sort?.dir ?? ''}`;
   useEffect(() => setPage(0), [signature, pageSize]);
 
-  const toggleSort = (key: string) =>
-    setSort((current) =>
-      current?.key === key ? (current.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 },
-    );
+  const toggleSort = (key: string) => {
+    const next: TableSort = sort?.key === key ? (sort.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 };
+    if (onSortChange) onSortChange(next);
+    else setSort(next);
+  };
 
   const first = sorted.length === 0 ? 0 : current * pageSize + 1;
   const last = paginating ? Math.min(sorted.length, (current + 1) * pageSize) : sorted.length;

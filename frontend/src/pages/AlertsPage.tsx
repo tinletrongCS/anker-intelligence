@@ -1,13 +1,14 @@
-import { useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-import type { Alert, Product } from '../api/types';
-import { useAllPages } from '../api/useApi';
+import type { Alert, AlertPageData } from '../api/types';
+import { useApi } from '../api/useApi';
 import { useBreadcrumbs } from '../components/AppShell';
 import { AlertBadge, CategoryTag } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
 import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
+import { Icon } from '../components/Icon';
 import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
 import { Truncate } from '../components/Truncate';
 import { alertStatus, day, number, percent, windowLabel } from '../lib/format.mjs';
@@ -16,34 +17,29 @@ import { alertHeatColor } from '../lib/scale.mjs';
 import { useSearchState } from '../lib/useSearchState';
 
 const STATUSES: Alert['status'][] = ['emerging', 'watch', 'insufficient_sample'];
+const DEFAULTS = { category_id: '', status: '', window: '', cursor: '', limit: '25', sort: '', direction: 'asc' };
 
 export function AlertsPage() {
   usePageTitle('Cảnh báo phàn nàn');
   useBreadcrumbs([{ label: 'Bộ sưu tập' }, { label: 'Cảnh báo phàn nàn' }]);
   const labels = useLabels();
   const navigate = useNavigate();
-  const [filters, setFilters] = useSearchState({ category_id: '', status: '', window: '' });
-  // Đủ mọi trang: cảnh báo theo sản phẩm có thể nhiều hơn 100 mục
-  const alerts = useAllPages<Alert>('/alerts', { category_id: filters.category_id });
-  const products = useAllPages<Product>('/products', { category_id: filters.category_id });
-  const productNames = useMemo(
-    () => new Map((products.data?.items ?? []).map((p) => [p.product_uid, p.product_name])),
-    [products.data],
-  );
-
-  const all = (alerts.data?.items ?? []).filter((a) => !filters.window || a.window_type === filters.window);
-  const rows = useMemo(
-    () => (filters.status ? all.filter((a) => a.status === filters.status) : all),
-    [all, filters.status],
-  );
-  const countOf = (value: Alert['status']) => all.filter((a) => a.status === value).length;
+  const [filters, setFilters] = useSearchState(DEFAULTS);
+  const [history, setHistory] = useState<string[]>([]);
+  const pageSize = Number(filters.limit) || 25;
+  const filterKey = `${filters.category_id}|${filters.status}|${filters.window}|${filters.limit}|${filters.sort}|${filters.direction}`;
+  useEffect(() => setHistory([]), [filterKey]);
+  const setFilter = (patch: Partial<typeof DEFAULTS>) => setFilters({ ...patch, cursor: '' });
+  const alerts = useApi<AlertPageData>('/alerts', { ...filters, limit: pageSize });
+  const rows = alerts.data?.items ?? [];
+  const countOf = (value: Alert['status']) => alerts.data?.status_counts[value] ?? 0;
 
   return (
     <div className="page">
       <PageHeader
         icon="bell"
         title="Cảnh báo phàn nàn"
-        description="So sánh tỷ lệ chê của kỳ mới nhất với các kỳ trước. Nhóm chưa đủ số mẫu chỉ được theo dõi, không bị gắn cảnh báo. Bấm vào một dòng để xem các đánh giá chê."
+        description="Các mục theo dõi qua các kỳ, sắp xếp từ mới nhất. Nhóm chưa đủ số mẫu không bị gắn cảnh báo tăng đáng chú ý. Bấm vào một dòng để xem các đánh giá chê của khía cạnh qua các kỳ."
       />
       <DemoBanner meta={alerts.meta} />
       <div className="filter-bar">
@@ -51,19 +47,19 @@ export function AlertsPage() {
           label="Nhóm sản phẩm"
           value={filters.category_id}
           options={labels.categories.map((c) => ({ value: c.category_id, label: c.display_name }))}
-          onChange={(value) => setFilters({ category_id: value })}
+          onChange={(value) => setFilter({ category_id: value })}
         />
         <FilterWidget
           label="Trạng thái"
           value={filters.status}
           options={STATUSES.map((value) => ({ value, label: alertStatus(value) }))}
-          onChange={(value) => setFilters({ status: value })}
+          onChange={(value) => setFilter({ status: value })}
         />
         <FilterWidget label="Kỳ" value={filters.window}
           options={['week', '28d'].map((value) => ({ value, label: windowLabel(value) }))}
-          onChange={(value) => setFilters({ window: value })} />
+          onChange={(value) => setFilter({ window: value })} />
         {(filters.category_id || filters.status || filters.window) && !alerts.loading && alerts.data && (
-          <FilterResultCount count={rows.length} unit="cảnh báo" />
+          <FilterResultCount count={alerts.data.total_count} unit="cảnh báo" />
         )}
       </div>
       <div className="dash-grid">
@@ -87,6 +83,33 @@ export function AlertsPage() {
           {() => (
             <DataTable
               rows={rows}
+              paginate={false}
+              sort={filters.sort ? { key: filters.sort, dir: filters.direction === 'desc' ? -1 : 1 } : null}
+              onSortChange={(sort) => setFilter({ sort: sort?.key ?? '', direction: sort?.dir === -1 ? 'desc' : 'asc' })}
+              footer={`Hiển thị ${number(history.length * pageSize + 1)}–${number(history.length * pageSize + rows.length)} / ${number(alerts.data?.total_count)} dòng`}
+              pager={
+                <>
+                  <label className="page-size">
+                    Số dòng mỗi trang
+                    <select value={String(pageSize)} onChange={(event) => setFilter({ limit: event.target.value })}>
+                      {[10, 25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+                    </select>
+                  </label>
+                  <span className="pager">
+                    <button type="button" className="icon-btn" aria-label="Trang trước" disabled={!history.length || alerts.loading}
+                      onClick={() => {
+                        setFilters({ cursor: history.at(-1) ?? '' });
+                        setHistory((previous) => previous.slice(0, -1));
+                      }}><Icon name="chevronLeft" /></button>
+                    <span className="page-indicator">Trang {number(history.length + 1)}</span>
+                    <button type="button" className="icon-btn" aria-label="Trang sau" disabled={!alerts.data?.next_cursor || alerts.loading}
+                      onClick={() => {
+                        setHistory((previous) => [...previous, filters.cursor]);
+                        setFilters({ cursor: alerts.data?.next_cursor ?? '' });
+                      }}><Icon name="chevronRight" /></button>
+                  </span>
+                </>
+              }
               rowKey={(r) => String(r.alert_id)}
               onRowClick={(r) =>
                 navigate(
@@ -103,44 +126,44 @@ export function AlertsPage() {
               minWidth={1420}
               columns={[
                 {
-                  key: 's',
+                  key: 'status',
                   header: 'Trạng thái',
                   width: 150,
                   render: (r) => <AlertBadge value={r.status} />,
                   sortValue: (r) => STATUSES.indexOf(r.status),
                 },
                 {
-                  key: 'a',
+                  key: 'aspect',
                   header: 'Khía cạnh',
                   width: 160,
                   sortValue: (r) => labels.aspect(r.aspect_id),
                   render: (r) => <Truncate className="cell-strong">{labels.aspect(r.aspect_id)}</Truncate>,
                 },
                 {
-                  key: 'c',
+                  key: 'category',
                   header: 'Nhóm',
                   width: 150,
                   sortValue: (r) => labels.category(r.category_id),
                   render: (r) => <CategoryTag id={r.category_id} />,
                 },
                 {
-                  key: 'p',
+                  key: 'product',
                   header: 'Sản phẩm',
-                  sortValue: (r) => (r.product_uid ? (productNames.get(r.product_uid) ?? r.product_uid) : ''),
+                  sortValue: (r) => r.product_name ?? '',
                   render: (r) =>
                     r.product_uid ? (
                       <Link
                         to={`/products/${encodeURIComponent(r.product_uid)}`}
                         onClick={(event) => event.stopPropagation()}
                       >
-                        <Truncate>{productNames.get(r.product_uid) ?? r.product_uid}</Truncate>
+                        <Truncate>{r.product_name ?? r.product_uid}</Truncate>
                       </Link>
                     ) : (
                       <span className="muted">Cả nhóm</span>
                     ),
                 },
                 {
-                  key: 'w',
+                  key: 'window_start',
                   header: 'Kỳ bắt đầu',
                   width: 110,
                   nowrap: true,
@@ -148,7 +171,7 @@ export function AlertsPage() {
                   sortValue: (r) => r.window_start,
                 },
                 {
-                  key: 'n',
+                  key: 'support_n',
                   header: 'Số mẫu',
                   width: 90,
                   numeric: true,
@@ -156,7 +179,7 @@ export function AlertsPage() {
                   sortValue: (r) => r.support_n,
                 },
                 {
-                  key: 'x',
+                  key: 'negative_count',
                   header: 'Lượt chê',
                   width: 90,
                   numeric: true,
@@ -164,7 +187,7 @@ export function AlertsPage() {
                   sortValue: (r) => r.negative_count,
                 },
                 {
-                  key: 'r',
+                  key: 'negative_rate',
                   header: 'Tỷ lệ chê',
                   width: 100,
                   numeric: true,
@@ -176,7 +199,7 @@ export function AlertsPage() {
                   ),
                 },
                 {
-                  key: 'b',
+                  key: 'baseline',
                   header: 'Lịch sử',
                   width: 90,
                   numeric: true,

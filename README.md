@@ -337,7 +337,7 @@ Base URL: `/api/v1`. Mọi endpoint đều là `GET`. Tài liệu đầy đủ v
 | P0 | `/products/{product_uid}/aspects?window=week\|28d` | Khía cạnh của một sản phẩm theo thời gian | Gold |
 | P0 | `/reviews?category_id=&product_uid=&aspect_id=&sentiment=&status=&limit=&cursor=` | Tìm review | review + kết quả AI |
 | P0 | `/reviews/{review_uid}` | Chi tiết review và bằng chứng cho từng nhãn | review + kết quả AI |
-| P1 | `/alerts?category_id=&product_uid=&limit=&cursor=` | Vấn đề cần theo dõi, phân trang bằng cursor như `/products` | `alert` |
+| P1 | `/alerts?category_id=&product_uid=&status=&window=&sort=&direction=&limit=&cursor=` | Vấn đề cần theo dõi, phân trang bằng cursor; trả `total_count`, `status_counts` và tên sản phẩm để giao diện không cần tải toàn bộ danh sách | `alert` |
 | P1 | `/system/freshness` | Mốc cập nhật dữ liệu, số review chờ AI | review + Gold |
 | Bổ sung | `/trends/reviews?category_id=&window=week\|28d` | Số review và độ phủ AI theo kỳ | Gold |
 | Bổ sung | `/trends/aspects?category_id=&aspect_id=&window=week\|28d` | Lượt nhắc, lượt chê, tỷ lệ chê theo kỳ | Gold |
