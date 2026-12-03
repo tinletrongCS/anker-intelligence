@@ -54,6 +54,10 @@ def cmd_snapshot(dsn: str, snap_path: Path) -> None:
 def cmd_seed_test(dsn: str, batch_id: str) -> None:
     """Nạp 3 review giả lập vào cả Bronze và Silver để test Scheduler + Revert."""
     now_utc = datetime.now(timezone.utc)
+    # Ngày review nằm trong tuần cuối của tập backfill (dữ liệu tới 23/08/2021). Nếu dùng now(), mốc thời gian Gold
+    # (anchor_date = ngày review mới nhất) nhảy sang hôm nay -> kỳ 28 ngày/tuần chỉ còn 3 review demo, trang cảnh báo trống.
+    # fetched_at vẫn = now() để data_as_of trên dashboard cập nhật.
+    review_ts = datetime(2021, 8, 22, 12, 0, tzinfo=timezone.utc)
     samples = [
         ("demo_test_key_001", "Overheating while charging", "The charger gets extremely hot after 15 minutes.", 1),
         ("demo_test_key_002", "Too warm and slow", "Build quality feels solid, but the heat issue worries me.", 2),
@@ -92,7 +96,7 @@ def cmd_seed_test(dsn: str, batch_id: str) -> None:
                     )
                     ON CONFLICT (review_key) DO NOTHING
                     """,
-                    (rkey, str(uuid.uuid5(uuid.NAMESPACE_DNS, rkey)), rating, title, body, full_text, chash, now_utc, now_utc, batch_id),
+                    (rkey, str(uuid.uuid5(uuid.NAMESPACE_DNS, rkey)), rating, title, body, full_text, chash, review_ts, now_utc, batch_id),
                 )
         conn.commit()
     print(f"[SEED] Đã nạp 3 review test (batch_id='{batch_id}') vào Bronze & Silver.")

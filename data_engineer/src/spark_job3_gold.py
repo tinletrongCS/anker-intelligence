@@ -302,16 +302,21 @@ def run_batch(
         mart_asp.cache()
         alerts.cache()
 
-        # Ghi ra bảng tạm stg_mart_* (KHÔNG ghi đè bảng Gold chính thức)
-        mart_rev.write.option("batchsize", "5000").jdbc(
-            jdbc_url, STG_REVIEW_TABLE, mode="overwrite", properties=props
-        )
-        mart_asp.write.option("batchsize", "5000").jdbc(
-            jdbc_url, STG_ASPECT_TABLE, mode="overwrite", properties=props
-        )
-        alerts.write.option("batchsize", "5000").jdbc(
-            jdbc_url, STG_ALERT_TABLE, mode="overwrite", properties=props
-        )
+        if output_mode == "csv":
+            # Chỉ xuất file ra máy (CSV + summary.json); không tạo/ghi bảng nào trên Neon
+            summary = write_csv_results(mart_rev, mart_asp, alerts, output_dir, "batch")
+            print(f"[BATCH] CSV -> {output_dir} | {summary}")
+        else:
+            # Ghi ra bảng tạm stg_mart_* (KHÔNG ghi đè bảng Gold chính thức)
+            mart_rev.write.option("batchsize", "5000").jdbc(
+                jdbc_url, STG_REVIEW_TABLE, mode="overwrite", properties=props
+            )
+            mart_asp.write.option("batchsize", "5000").jdbc(
+                jdbc_url, STG_ASPECT_TABLE, mode="overwrite", properties=props
+            )
+            alerts.write.option("batchsize", "5000").jdbc(
+                jdbc_url, STG_ALERT_TABLE, mode="overwrite", properties=props
+            )
 
         stats = mart_rev.agg(
             F.count("*").alias("c_rev"),
@@ -323,9 +328,10 @@ def run_batch(
         c_alt = alerts.count()
 
         log_pipeline_run(pg_dsn, "batch", "success", started_at, rows_in, c_rev + c_asp + c_alt)
+        target = output_dir if output_mode == "csv" else "Neon stg_*"
         print(
-            f"[BATCH] Done (rows_in={rows_in:,}) -> "
-            f"{STG_REVIEW_TABLE}={c_rev:,} | {STG_ASPECT_TABLE}={c_asp:,} | {STG_ALERT_TABLE}={c_alt:,}"
+            f"[BATCH] Done (rows_in={rows_in:,}) -> {target}: "
+            f"mart_review_window={c_rev:,} | mart_aspect_window={c_asp:,} | alert={c_alt:,}"
         )
     except Exception as exc:
         log_pipeline_run(pg_dsn, "batch", "failed", started_at, 0, 0, note=str(exc))
@@ -508,6 +514,9 @@ def main() -> None:
     p.add_argument("--trigger-interval", default="30 seconds")
     p.add_argument("--starting-offsets", default="latest")
     p.add_argument("--lookback-days", type=int, default=0, help="0 = toàn bộ lịch sử của các product bị ảnh hưởng")
+    p.add_argument("--output-mode", choices=["csv", "stg"], default="csv",
+                   help="batch: csv = chỉ xuất CSV + summary.json ra máy (không ghi Neon); stg = ghi bảng stg_* trên Neon")
+    p.add_argument("--output-dir", default="output_results/spark_job3", help="Thư mục xuất khi --output-mode csv")
     args = p.parse_args()
 
     spark = build_spark(f"anker-spark-job3-gold-{args.mode}")
