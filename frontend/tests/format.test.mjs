@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { alertStatus, date, day, number, percent, rate, sentiment, shortDate, status } from '../src/lib/format.mjs';
+import { alertAction, alertStatus, date, day, number, percent, priorityLabel, rate, sentiment, shortDate, status } from '../src/lib/format.mjs';
 
 test('missing rates stay missing and include the sample', () => {
   assert.equal(rate(null, 0), '— · N=0');
@@ -30,6 +30,14 @@ test('timestamps read day first in Vietnam time, with a 4-digit year', () => {
   assert.equal(date(null), 'Chưa có số liệu tổng hợp');
 });
 
-test('small samples are never labelled as an alert', () => {
+test('insufficient samples keep their own status label', () => {
   assert.equal(alertStatus('insufficient_sample'), 'Chưa đủ mẫu');
+});
+
+test('action priorities have distinct labels and actions keep their evidence', () => {
+  assert.deepEqual(['urgent', 'act', 'watch', 'insufficient'].map(priorityLabel),
+    ['Kiểm tra gấp', 'Cần xử lý', 'Theo dõi', 'Chưa đủ mẫu']);
+  assert.equal(alertAction('[Kiểm tra gấp] 3/4 lượt nhắc là chê. Báo QA.'), '3/4 lượt nhắc là chê. Báo QA.');
+  assert.equal(alertAction('[Cần xử lý] Kiểm tra thiết bị [USB-C].'), 'Kiểm tra thiết bị [USB-C].');
+  assert.equal(alertAction('Theo dõi phản hồi mới.'), 'Theo dõi phản hồi mới.');
 });

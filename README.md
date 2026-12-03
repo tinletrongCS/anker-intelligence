@@ -267,7 +267,7 @@ npm run dev                 # http://localhost:5173
 | Dashboard sản phẩm | `/products/:uid` | Tỷ lệ chê theo kỳ, lượt chê kỳ gần nhất, đánh giá gần đây |
 | Đánh giá khách hàng | `/reviews` | Lọc theo nhóm, sản phẩm, khía cạnh, cảm xúc, trạng thái AI; tô sáng bằng chứng |
 | Chi tiết đánh giá | `/reviews/:uid` | Nội dung, nhãn AI và bằng chứng |
-| Cảnh báo phàn nàn | `/alerts` | Tăng đáng chú ý / theo dõi / chưa đủ mẫu |
+| Việc cần làm | `/alerts` | Hai bảng theo sản phẩm và danh mục; mặc định kỳ 28 ngày, ẩn chưa đủ mẫu; ưu tiên phản ánh an toàn |
 | Danh mục & tình trạng | `/data` | Mốc cập nhật, taxonomy |
 
 Quy tắc khi sửa frontend:
@@ -337,7 +337,7 @@ Base URL: `/api/v1`. Mọi endpoint đều là `GET`. Tài liệu đầy đủ v
 | P0 | `/products/{product_uid}/aspects?window=week\|28d` | Khía cạnh của một sản phẩm theo thời gian | Gold |
 | P0 | `/reviews?category_id=&product_uid=&aspect_id=&sentiment=&status=&limit=&cursor=` | Tìm review | review + kết quả AI |
 | P0 | `/reviews/{review_uid}` | Chi tiết review và bằng chứng cho từng nhãn | review + kết quả AI |
-| P1 | `/alerts?category_id=&product_uid=&status=&window=&sort=&direction=&limit=&cursor=` | Vấn đề cần theo dõi, phân trang bằng cursor; trả `total_count`, `status_counts` và tên sản phẩm để giao diện không cần tải toàn bộ danh sách | `alert` |
+| P1 | `/alerts?scope=&category_id=&product_uid=&status=&exclude_status=&window=&sort=&direction=&limit=&cursor=` | Việc cần làm; lọc `scope=category` hoặc `product` trước khi phân trang; trả tên sản phẩm, `priority`, `excess_negatives`, `total_count`, `status_counts`, `priority_counts` | `alert` |
 | P1 | `/system/freshness` | Mốc cập nhật dữ liệu, số review chờ AI | review + Gold |
 | Bổ sung | `/trends/reviews?category_id=&window=week\|28d` | Số review và độ phủ AI theo kỳ | Gold |
 | Bổ sung | `/trends/aspects?category_id=&aspect_id=&window=week\|28d` | Lượt nhắc, lượt chê, tỷ lệ chê theo kỳ | Gold |
@@ -363,6 +363,13 @@ cập nhật sheet `08_API_Contract`.
 - `data_as_of`: mốc dữ liệu mới nhất đã được tính vào Gold. Bằng `null` với endpoint không đọc Gold.
 - Danh sách trả `{"items": [...], "next_cursor": "..."}`. Gửi lại `next_cursor` để lấy trang sau; `null` là hết.
 - Thời gian luôn theo RFC 3339, múi giờ `+07:00`.
+
+Trang Việc cần làm gọi `/alerts?scope=product&window=28d&exclude_status=insufficient_sample&limit=100`
+và một request tương tự với `scope=category`. Mặc định sắp xếp `urgent` → `act` → `watch` → `insufficient`,
+sau đó theo số đánh giá tiêu cực vượt mức nền giảm dần. Phản ánh an toàn có thể mang mức `urgent` dù ít mẫu,
+theo trạng thái Gold đã ghi. API chỉ suy ra mức hiển thị, không tính lại trạng thái hay sửa dữ liệu Gold.
+`status_counts` và `priority_counts` thống kê theo nhóm/kỳ/phạm vi trước hai bộ lọc trạng thái,
+còn `total_count` là tổng số dòng sau các bộ lọc.
 
 ### Mã lỗi
 

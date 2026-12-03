@@ -67,4 +67,9 @@ export const sentiment = (value) =>
 export const alertStatus = (value) =>
   ({ emerging: 'Tăng đáng chú ý', watch: 'Theo dõi', insufficient_sample: 'Chưa đủ mẫu' })[value] || value;
 
+export const priorityLabel = (value) =>
+  ({ urgent: 'Kiểm tra gấp', act: 'Cần xử lý', watch: 'Theo dõi', insufficient: 'Chưa đủ mẫu' })[value] || value;
+
+export const alertAction = (value) => value.replace(/^\[[^\]]+\]\s*/u, '');
+
 export const windowLabel = (value) => ({ week: 'Theo tuần', '28d': '28 ngày' })[value] || value;

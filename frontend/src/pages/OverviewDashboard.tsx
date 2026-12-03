@@ -6,7 +6,7 @@ import type { Alert, AlertPageData, AspectTrend, MatrixItem, Overview, ReviewTre
 import { EChart, type ChartClick } from '../charts/EChart';
 import { barChart, COLORS, donutChart, lineTrendChart, rowChart, statusComboChart } from '../charts/options';
 import { useBreadcrumbs } from '../components/AppShell';
-import { AlertBadge, CategoryTag } from '../components/Badges';
+import { CategoryTag, PriorityBadge } from '../components/Badges';
 import { Card, ScalarCard } from '../components/Card';
 import { DataTable } from '../components/DataTable';
 import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
@@ -38,7 +38,7 @@ export function OverviewDashboard() {
 
   const overview = useApi<Overview>('/overview', { category_id: category });
   const reviewTrend = useApi<ReviewTrend>('/trends/reviews', { category_id: category, window: filters.window });
-  const alerts = useApi<AlertPageData>(tab === 'tong-quan' ? '/alerts' : null, { category_id: category, window: filters.window, limit: 6 });
+  const alerts = useApi<AlertPageData>(tab === 'tong-quan' ? '/alerts' : null, { category_id: category, window: filters.window, scope: 'category', exclude_status: 'insufficient_sample', limit: 6 });
   const matrix = useApi<{ items: MatrixItem[] }>(tab === 'khia-canh' ? '/aspects/matrix' : null, {
     category_id: category,
   });
@@ -317,8 +317,8 @@ function OverviewTab({
 
       <Card
         className="span-6"
-        title="Cần theo dõi"
-        description={`${windowLabel(windowType)} · Bấm một mục để đọc đánh giá chê của khía cạnh này qua các kỳ.`}
+        title="Việc cần làm"
+        description={`Theo nhóm sản phẩm · ${windowLabel(windowType)} · Bấm một mục để đọc đánh giá chê của khía cạnh qua các kỳ.`}
         to={alertsLink}
         state={alerts}
         isEmpty={() => periodAlerts.length === 0}
@@ -361,13 +361,13 @@ function AlertTable({ items, total, alertsLink }: { items: Alert[]; total: numbe
             </span>
           ),
         },
-        { key: 'n', header: 'Số mẫu', numeric: true, sortValue: (r) => r.support_n, render: (r) => number(r.support_n) },
-        { key: 'b', header: 'Lịch sử', numeric: true, sortValue: (r) => r.baseline, render: (r) => percent(r.baseline) },
+        { key: 'n', header: 'Lượt nhắc', numeric: true, sortValue: (r) => r.support_n, render: (r) => number(r.support_n) },
+        { key: 'b', header: 'Kỳ trước', numeric: true, sortValue: (r) => r.baseline, render: (r) => percent(r.baseline) },
         {
           key: 's',
-          header: 'Trạng thái',
-          sortValue: (r) => ['emerging', 'watch', 'insufficient_sample'].indexOf(r.status),
-          render: (r) => <AlertBadge value={r.status} />,
+          header: 'Mức',
+          sortValue: (r) => ['urgent', 'act', 'watch', 'insufficient'].indexOf(r.priority),
+          render: (r) => <PriorityBadge value={r.priority} />,
         },
       ]}
     />
@@ -400,15 +400,19 @@ function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ it
   return (
     <div className="dash-grid">
       <Card
-        title="Tỷ lệ chê theo nhóm sản phẩm và khía cạnh"
-        description="Tỷ lệ chê = số đánh giá chê / số đánh giá nhắc tới khía cạnh. Màu đỏ đậm hơn là tỷ lệ cao hơn; bấm ô để xem đánh giá."
+        title="Tỉ lệ đánh giá tiêu cực theo nhóm sản phẩm và khía cạnh"
+        description="Tỉ lệ đánh giá tiêu cực = số đánh giá tiêu cực / số đánh giá đề cập đến khía cạnh. Màu đỏ đậm hơn là tỉ lệ cao hơn; bấm ô để xem đánh giá."
         state={matrix}
         isEmpty={() => aspects.length === 0}
         showFreshness
       >
         {() => (
           <div className="table-wrap">
-            <table className="mb-table">
+            <table className="mb-table aspect-matrix" style={{ width: 200 + aspects.length * 176 }}>
+              <colgroup>
+                <col style={{ width: 200 }} />
+                <col span={aspects.length} style={{ width: 176 }} />
+              </colgroup>
               <thead>
                 <tr>
                   <th>Nhóm sản phẩm</th>
@@ -431,7 +435,9 @@ function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ it
                         const applicable = labels.aspectsFor(c).some((aspect) => aspect.aspect_id === a);
                         return (
                           <td key={a} className="num muted">
-                            {applicable ? 'Chưa có lượt nhắc' : labels.aspects.length ? 'Không áp dụng' : 'Chưa rõ'}
+                            <span className="heat-cell matrix-empty">
+                              {applicable ? 'Chưa có đánh giá đề cập' : labels.aspects.length ? 'Không áp dụng' : 'Chưa rõ'}
+                            </span>
                           </td>
                         );
                       }
@@ -441,10 +447,10 @@ function AspectTab({ matrix, category }: { matrix: ReturnType<typeof useApi<{ it
                             className="heat-cell"
                             style={{ background: heatColor(item.negative_rate) ?? undefined }}
                             to={reviewsLink({ category_id: c, aspect_id: a, sentiment: 'negative' })}
-                            title={`${number(item.negative_count)} lượt chê / ${number(item.mention_count)} lượt nhắc`}
+                            title={`${number(item.negative_count)} đánh giá tiêu cực / ${number(item.mention_count)} đánh giá đề cập`}
                           >
                             {percent(item.negative_rate)}
-                            <small>{number(item.negative_count)} chê / {number(item.mention_count)} lượt nhắc</small>
+                            <small>{number(item.negative_count)} tiêu cực / {number(item.mention_count)} đề cập</small>
                           </Link>
                         </td>
                       );

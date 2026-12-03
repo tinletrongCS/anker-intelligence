@@ -94,6 +94,8 @@ export type ReviewDetail = Review & {
   absa_error: string | null;
 };
 
+export type AlertPriority = 'urgent' | 'act' | 'watch' | 'insufficient';
+
 export type Alert = {
   alert_id: number;
   category_id: string;
@@ -107,12 +109,15 @@ export type Alert = {
   negative_rate: number | null;
   baseline: number | null;
   status: 'emerging' | 'watch' | 'insufficient_sample';
+  priority: AlertPriority;
+  excess_negatives: number;
   reason: string;
 };
 
 export type AlertPageData = Page<Alert> & {
   total_count: number;
   status_counts: Record<Alert['status'], number>;
+  priority_counts: Record<AlertPriority, number>;
 };
 
 export type Taxonomy = {

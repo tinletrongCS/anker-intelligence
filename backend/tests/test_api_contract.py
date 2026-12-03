@@ -222,8 +222,25 @@ def test_alerts_filter_count_and_sort_without_downloading_all_pages(client, db):
     assert first["status_counts"] == dict(Counter(row.status for row in expected))
     assert len({a["alert_id"] for a in fetch_all(client, f"{API}/alerts", limit=100)}) == len(expected)
 
+    for scope in ("category", "product"):
+        scoped = [row for row in expected if row.scope == scope]
+        response = client.get(f"{API}/alerts", params={"scope": scope, "limit": 1}).json()["data"]
+        assert response["total_count"] == len(scoped)
+        assert response["status_counts"] == {
+            status: sum(row.status == status for row in scoped)
+            for status in ("emerging", "watch", "insufficient_sample")
+        }
+        paged = fetch_all(client, f"{API}/alerts", scope=scope, limit=100)
+        assert {row["alert_id"] for row in paged} == {row.alert_id for row in scoped}
+        assert all((row["product_uid"] is not None) == (scope == "product") for row in paged)
+
     for window in ("week", "28d"):
-        params = {"category_id": product.category_id, "product_uid": f"p_{product.product_id}", "window": window}
+        params = {
+            "scope": "product",
+            "category_id": product.category_id,
+            "product_uid": f"p_{product.product_id}",
+            "window": window,
+        }
         matching = [row for row in expected if row.product_id == product.product_id and row.window_type == window]
         for status in ("emerging", "watch", "insufficient_sample"):
             filtered = [row for row in matching if row.status == status]
@@ -252,7 +269,14 @@ def test_alerts_filter_count_and_sort_without_downloading_all_pages(client, db):
             assert response.status_code == 200
             assert response.json()["data"]["total_count"] == len(matching)
 
-    for params in ({"status": "other"}, {"window": "month"}, {"sort": "unknown"}, {"direction": "other"}):
+    for params in (
+        {"status": "other"},
+        {"window": "month"},
+        {"sort": "unknown"},
+        {"direction": "other"},
+        {"scope": "all"},
+        {"exclude_status": "other"},
+    ):
         assert client.get(f"{API}/alerts", params=params).status_code == 422
 
 
@@ -263,7 +287,90 @@ def test_empty_alerts_have_zero_summary(empty_client):
         "next_cursor": None,
         "total_count": 0,
         "status_counts": {"emerging": 0, "watch": 0, "insufficient_sample": 0},
+        "priority_counts": {"urgent": 0, "act": 0, "watch": 0, "insufficient": 0},
     }
+
+
+def test_alert_priorities_excess_and_default_order(client, db):
+    sample = db.scalars(select(Alert)).first()
+    product = db.scalars(select(Product)).first()
+    db.query(Alert).delete()
+
+    def make(
+        name, status="emerging", aspect="charging_speed", support=20, negatives=10, baseline=0.3, window="week", days=0
+    ):
+        row = Alert(
+            window_type=window,
+            window_start=sample.window_start + timedelta(days=days),
+            scope="product",
+            category_id=product.category_id,
+            product_id=product.product_id,
+            aspect_id=aspect,
+            prediction_set_id=sample.prediction_set_id,
+            support_n=support,
+            negative_count=negatives,
+            negative_rate=negatives / support,
+            baseline_rate=baseline,
+            status=status,
+            reason=name,
+            data_as_of=sample.data_as_of,
+            run_id=sample.run_id,
+        )
+        db.add(row)
+        return row
+
+    urgent = make("urgent", aspect="safety_hazard", support=4, negatives=3, baseline=0, days=-60)
+    urgent_null = make("urgent_null", aspect="safety_hazard", support=2, negatives=1, baseline=None, days=-30)
+    act_large = make("act_large", support=200, negatives=100, baseline=0, days=30)
+    act_28d = make("act_28d", window="28d", days=-20)
+    act_week = make("act_week", days=10)
+    act_tied = make("act_tied", aspect="durability", days=10)
+    rounding = make("rounding", support=10, negatives=4, baseline=0.15, days=20)
+    watch = make("watch", status="watch", negatives=2, baseline=0, days=90)
+    watch_safety = make("watch_safety", status="watch", aspect="safety_hazard", negatives=1, baseline=0, days=90)
+    insufficient = make("insufficient", status="insufficient_sample", negatives=1, baseline=0.5, days=100)
+    db.commit()
+
+    data = client.get(f"{API}/alerts", params={"scope": "product", "limit": 100}).json()["data"]
+    expected = [
+        urgent,
+        urgent_null,
+        act_large,
+        act_28d,
+        act_week,
+        act_tied,
+        rounding,
+        watch,
+        watch_safety,
+        insufficient,
+    ]
+    assert [item["alert_id"] for item in data["items"]] == [row.alert_id for row in expected]
+    assert data["priority_counts"] == {"urgent": 2, "act": 5, "watch": 2, "insufficient": 1}
+    assert data["status_counts"] == {"emerging": 7, "watch": 2, "insufficient_sample": 1}
+    assert [item["priority"] for item in data["items"]] == [
+        "urgent",
+        "urgent",
+        *(["act"] * 5),
+        "watch",
+        "watch",
+        "insufficient",
+    ]
+    assert [item["excess_negatives"] for item in data["items"]] == [3, 1, 100, 4, 4, 4, 2, 2, 1, 0]
+    assert [item["alert_id"] for item in fetch_all(client, f"{API}/alerts", scope="product", limit=2)] == [
+        row.alert_id for row in expected
+    ]
+
+    actionable = client.get(
+        f"{API}/alerts", params={"scope": "product", "exclude_status": "insufficient_sample"}
+    ).json()["data"]
+    assert actionable["total_count"] == 9
+    assert all(item["priority"] != "insufficient" for item in actionable["items"])
+    assert actionable["priority_counts"] == data["priority_counts"]
+    emerging = client.get(f"{API}/alerts", params={"scope": "product", "status": "emerging"}).json()["data"]
+    assert emerging["total_count"] == 7
+    assert all(item["priority"] in ("urgent", "act") for item in emerging["items"])
+    excluded = client.get(f"{API}/alerts", params={"status": "emerging", "exclude_status": "emerging"}).json()["data"]
+    assert excluded["total_count"] == 0 and excluded["items"] == []
 
 
 def test_freshness_pending_count(client):
