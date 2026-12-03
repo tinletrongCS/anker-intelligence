@@ -12,7 +12,10 @@ targets:
     base_url: http://127.0.0.1:8000
     api_key_env: ABSA_LLM_API_KEY
     api_key_required: false
-    concurrency: 16         # share profile on the RTX 4050 (scripts/share_llm.py SHARE_SERVE_ENV)
+    concurrency: 16         # RTX 4050 6 GB; also the profile scripts/share_llm.py serves (benchmarks there)
+    serve_env:              # used by --launch and share_llm; an explicit ABSA_SERVE_* env var still wins
+      ABSA_SERVE_MAX_NUM_SEQS: "16"
+      ABSA_SERVE_KV_CACHE_MEMORY_GIB: "0.6"   # 19,660 tokens; fixed size keeps vLLM under physical VRAM on WSL
   server:
     # Owner's GPU exposed through ngrok by `python -m scripts.share_llm` (E1 production model, key enforced).
     # The free-plan ngrok domain is static; override with ABSA_LLM_BASE_URL if it changes.
