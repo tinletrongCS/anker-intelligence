@@ -5,6 +5,7 @@ import type { Freshness } from '../api/types';
 import { useApi } from '../api/useApi';
 import { date, number } from '../lib/format.mjs';
 import { Icon, LogoMark, type IconName } from './Icon';
+import { NotificationCenter } from './NotificationCenter';
 
 export type Crumb = { label: string; to?: string };
 
@@ -147,6 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {children}
           </main>
         </div>
+        <NotificationCenter />
       </div>
     </BreadcrumbContext.Provider>
   );
