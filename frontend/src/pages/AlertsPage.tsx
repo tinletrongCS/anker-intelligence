@@ -10,7 +10,7 @@ import { Card, ScalarCard } from '../components/Card';
 import { DataTable, type Column, type TableSort } from '../components/DataTable';
 import { FilterResultCount, FilterWidget } from '../components/FilterWidget';
 import { Icon } from '../components/Icon';
-import { DemoBanner, PageHeader, usePageTitle } from '../components/Page';
+import { DemoBanner, PageHeader, Tabs, usePageTitle } from '../components/Page';
 import { Truncate } from '../components/Truncate';
 import { alertAction, day, number, percent, priorityLabel, windowLabel } from '../lib/format.mjs';
 import { useLabels } from '../lib/labels';
@@ -18,7 +18,7 @@ import { alertHeatColor } from '../lib/scale.mjs';
 import { useSearchState } from '../lib/useSearchState';
 
 const PRIORITIES: AlertPriority[] = ['urgent', 'act', 'watch'];
-const DEFAULTS = { category_id: '', status: 'actionable', window: '28d' };
+const DEFAULTS = { scope: 'product', category_id: '', status: 'actionable', window: '28d' };
 type Scope = 'product' | 'category';
 type TablePage = { key: string; cursor: string; history: string[]; limit: number; sort: TableSort };
 
@@ -40,6 +40,7 @@ export function AlertsPage() {
   useBreadcrumbs([{ label: 'Bộ sưu tập' }, { label: 'Việc cần làm' }]);
   const labels = useLabels();
   const [filters, setFilters] = useSearchState(DEFAULTS);
+  const scope: Scope = filters.scope === 'category' ? 'category' : 'product';
   const actionable = !filters.status || filters.status === 'actionable';
   const params: Params = {
     category_id: filters.category_id,
@@ -81,8 +82,15 @@ export function AlertsPage() {
             value={number(ready ? products.api.data!.priority_counts[priority] + categories.api.data!.priority_counts[priority] : null)}
             caption="mục theo nhóm sản phẩm và kỳ đã chọn" />
         ))}
-        <AlertList scope="product" table={products} />
-        <AlertList scope="category" table={categories} />
+        <div className="span-12">
+          <Tabs<Scope> value={scope}
+            tabs={[
+              { value: 'product', label: 'Theo sản phẩm' },
+              { value: 'category', label: 'Theo danh mục' },
+            ]}
+            onChange={(scope) => setFilters({ scope })} />
+          <AlertList key={scope} scope={scope} table={scope === 'product' ? products : categories} />
+        </div>
       </div>
     </div>
   );

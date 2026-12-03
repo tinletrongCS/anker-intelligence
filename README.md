@@ -267,7 +267,7 @@ npm run dev                 # http://localhost:5173
 | Dashboard sản phẩm | `/products/:uid` | Tỷ lệ chê theo kỳ, lượt chê kỳ gần nhất, đánh giá gần đây |
 | Đánh giá khách hàng | `/reviews` | Lọc theo nhóm, sản phẩm, khía cạnh, cảm xúc, trạng thái AI; tô sáng bằng chứng |
 | Chi tiết đánh giá | `/reviews/:uid` | Nội dung, nhãn AI và bằng chứng |
-| Việc cần làm | `/alerts` | Hai bảng theo sản phẩm và danh mục; mặc định kỳ 28 ngày, ẩn chưa đủ mẫu; ưu tiên phản ánh an toàn |
+| Việc cần làm | `/alerts` | Chuyển giữa bảng theo sản phẩm và danh mục; mặc định kỳ 28 ngày, ẩn chưa đủ mẫu; ưu tiên phản ánh an toàn |
 | Danh mục & tình trạng | `/data` | Mốc cập nhật, taxonomy |
 
 Quy tắc khi sửa frontend:
