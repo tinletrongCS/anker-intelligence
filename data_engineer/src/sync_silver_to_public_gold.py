@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import psycopg
@@ -47,6 +48,28 @@ STAGE_COLUMNS = (
     "review_key", "event_id", "product_key", "parent_asin", "category_id", "product_title",
     "rating", "review_text_clean", "full_text_for_nlp", "review_created_at", "fetched_at",
 )
+
+# Alert = việc cần làm cho người bán. Ngưỡng đếm theo LƯỢT NHẮC aspect trong kỳ (alert.support_n).
+ALERT_RECENT_WEEKS = 8      # chỉ sinh alert cho 8 tuần gần nhất đã đủ ngày (+ kỳ 28 ngày hiện tại)
+ALERT_MIN_MENTIONS = 20     # dưới ngưỡng -> insufficient_sample (trừ safety_hazard)
+ALERT_MIN_NEGATIVES = 5
+ALERT_MIN_EXCESS = 3        # emerging cần vượt baseline ít nhất 3 lời chê, không chỉ tăng tỷ lệ
+
+_QA = "Gửi QA kiểm tra lô hàng gần đây; so sánh với sản phẩm cùng dòng."
+_COMPAT = "Ghi rõ thiết bị/dòng máy tương thích trên listing, thêm hướng dẫn sử dụng."
+_LISTING = "Sửa mô tả, ảnh và thông số trên listing cho đúng thực tế."
+ACTION_BY_ASPECT = {  # đủ 22 aspect của taxonomy_v2
+    "safety_hazard": "Đọc ngay các review chê, báo QA; nếu xác nhận cháy/nổ/hỏng thiết bị thì tạm ngưng bán và kiểm tra lô hàng.",
+    **dict.fromkeys(
+        ["durability", "build_quality", "connector_fit", "thermal_behavior", "battery_capacity", "recharge_time",
+         "charging_speed", "indicator_light", "noise", "data_transfer", "protection"],
+        _QA,
+    ),
+    **dict.fromkeys(["compatibility", "fit_cutouts", "placement_alignment"], _COMPAT),
+    **dict.fromkeys(["size_portability", "cable_length", "appearance", "slimness", "grip_feel"], _LISTING),
+    "customer_support": "Rà soát quy trình bảo hành và phản hồi khách hàng.",
+    "price_value": "Xem lại giá và khuyến mãi so với đối thủ.",
+}
 
 
 def stage_silver_from(silver_dsn: str, conn: psycopg.Connection) -> int:
@@ -437,59 +460,59 @@ def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> 
             )
             n_maw = cur.rowcount
 
-            # 3. alert (week & 28d, scope category & product, status IN emerging/watch/insufficient_sample)
+            # 3. alert = danh sách việc cần làm (xem ALERT_* và ACTION_BY_ASPECT ở đầu file)
+            #    - support_n = số lượt nhắc aspect (mention_count), không phải số review có text
+            #    - baseline = tổng chê / tổng lượt nhắc của 28 ngày trước kỳ (4 tuần trước, hoặc kỳ 28 ngày trước)
+            #    - chỉ 8 tuần gần nhất đã đủ ngày + kỳ 28 ngày hiện tại; bỏ tuần đang dở
+            #    - safety_hazard có lời chê -> emerging ngay (Kiểm tra gấp), không chờ đủ mẫu
+            last_complete_week = anchor_date + timedelta(days=1) - timedelta(days=(anchor_date + timedelta(days=1)).weekday()) - timedelta(days=7)
             cur.execute(
                 """
-                WITH scoped AS (
+                WITH actions AS (
+                    SELECT * FROM unnest(%(action_aspects)s::text[], %(action_texts)s::text[]) AS t(aspect_id, action)
+                ),
+                scoped AS (
                     SELECT
-                        window_type,
-                        window_start,
-                        scope,
-                        category_id,
-                        product_id,
-                        aspect_id,
-                        text_review_count AS support_n,
-                        mention_count,
+                        window_type, window_start, scope, category_id, product_id, aspect_id,
+                        mention_count AS support_n,
                         negative_count,
                         negative_rate,
-                        AVG(negative_rate) OVER (
-                            PARTITION BY window_type, scope, category_id, product_id, aspect_id
-                            ORDER BY window_start
-                            ROWS BETWEEN 4 PRECEDING AND 1 PRECEDING
-                        ) AS baseline_rate,
-                        COUNT(negative_rate) OVER (
-                            PARTITION BY window_type, scope, category_id, product_id, aspect_id
-                            ORDER BY window_start
-                            ROWS BETWEEN 4 PRECEDING AND 1 PRECEDING
-                        ) AS baseline_windows,
-                        SUM(text_review_count) OVER (
-                            PARTITION BY window_type, scope, category_id, product_id, aspect_id
-                            ORDER BY window_start
-                            ROWS BETWEEN 4 PRECEDING AND 1 PRECEDING
-                        ) AS baseline_support_n
+                        SUM(negative_count) OVER w AS baseline_neg,
+                        SUM(mention_count) OVER w AS baseline_n
                     FROM public.mart_aspect_window
-                    WHERE prediction_set_id = %s
+                    WHERE prediction_set_id = %(ps)s
                       AND window_type IN ('week', '28d')
                       AND scope IN ('category', 'product')
                       AND window_start IS NOT NULL
+                    WINDOW w AS (
+                        PARTITION BY window_type, scope, category_id, product_id, aspect_id
+                        ORDER BY window_start
+                        RANGE BETWEEN INTERVAL '28 days' PRECEDING AND INTERVAL '1 day' PRECEDING
+                    )
+                ),
+                recent AS (
+                    SELECT *, baseline_neg::double precision / NULLIF(baseline_n, 0) AS baseline_rate
+                    FROM scoped
+                    WHERE (window_type = 'week' AND window_start BETWEEN %(lcw)s::date - 7 * (%(weeks)s - 1) AND %(lcw)s::date)
+                       OR (window_type = '28d' AND window_start = %(anchor)s::date - 27)
                 ),
                 classified AS (
                     SELECT
                         *,
+                        negative_count - support_n * COALESCE(baseline_rate, 0) AS excess,
                         CASE
-                            WHEN support_n < 20 OR negative_count < 5 THEN 'insufficient_sample'
-                            WHEN baseline_rate IS NOT NULL
-                                 AND baseline_windows >= 1
-                                 AND COALESCE(baseline_support_n, 0) >= 20
-                                 AND (negative_rate - baseline_rate) >= 0.05
+                            WHEN aspect_id = 'safety_hazard' THEN 'urgent'
+                            WHEN support_n < %(min_n)s OR negative_count < %(min_neg)s THEN 'insufficient'
+                            WHEN COALESCE(baseline_n, 0) >= %(min_n)s
+                                 AND negative_rate - baseline_rate >= 0.05
                                  AND (baseline_rate = 0 OR negative_rate / baseline_rate >= 1.5)
-                                THEN 'emerging'
-                            WHEN baseline_rate IS NOT NULL
-                                 AND (negative_rate - baseline_rate) >= 0.03
+                                 AND negative_count - support_n * baseline_rate >= %(min_excess)s
+                                THEN 'act'
+                            WHEN COALESCE(baseline_n, 0) >= %(min_n)s
+                                 AND negative_rate - baseline_rate >= 0.03
                                 THEN 'watch'
-                            ELSE NULL
-                        END AS alert_status
-                    FROM scoped
+                        END AS tier
+                    FROM recent
                     WHERE negative_count > 0
                 )
                 INSERT INTO public.alert (
@@ -498,36 +521,41 @@ def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> 
                     negative_rate, baseline_rate, status, reason, data_as_of, run_id
                 )
                 SELECT
-                    window_type,
-                    window_start,
-                    scope,
-                    category_id,
-                    product_id,
-                    aspect_id,
-                    %s,
-                    support_n,
-                    negative_count,
-                    negative_rate,
-                    baseline_rate,
-                    alert_status,
-                    CASE
-                        WHEN alert_status = 'emerging' THEN
-                            'Negative rate rose to ' || ROUND((negative_rate * 100)::numeric, 1)
-                            || '%% vs ' || ROUND((baseline_rate * 100)::numeric, 1)
-                            || '%% baseline (N=' || support_n || ', neg=' || negative_count || ').'
-                        WHEN alert_status = 'watch' THEN
-                            'Negative rate increased to ' || ROUND((negative_rate * 100)::numeric, 1)
-                            || '%% vs ' || ROUND((baseline_rate * 100)::numeric, 1)
-                            || '%% baseline (N=' || support_n || ').'
-                        ELSE
-                            'Sample below threshold (N=' || support_n || ' < 20 or neg=' || negative_count || ' < 5); watch only.'
-                    END,
-                    %s,
-                    %s
-                FROM classified
-                WHERE alert_status IS NOT NULL;
+                    c.window_type, c.window_start, c.scope, c.category_id, c.product_id,
+                    c.aspect_id, %(ps)s, c.support_n, c.negative_count,
+                    c.negative_rate, c.baseline_rate,
+                    CASE c.tier WHEN 'urgent' THEN 'emerging' WHEN 'act' THEN 'emerging'
+                                WHEN 'watch' THEN 'watch' ELSE 'insufficient_sample' END,
+                    CASE c.tier WHEN 'urgent' THEN '[Kiểm tra gấp] ' WHEN 'act' THEN '[Cần xử lý] '
+                                WHEN 'watch' THEN '[Theo dõi] ' ELSE '[Chưa đủ mẫu] ' END
+                    || c.negative_count || '/' || c.support_n || ' lượt nhắc là chê ('
+                    || ROUND((c.negative_rate * 100)::numeric) || '%%'
+                    || COALESCE(CASE c.window_type WHEN 'week' THEN ', 4 tuần trước ' ELSE ', 28 ngày trước ' END
+                                || ROUND((c.baseline_rate * 100)::numeric) || '%%', '')
+                    || CASE WHEN c.excess >= 1 THEN ', vượt ~' || ROUND(c.excess::numeric) || ' lời chê' ELSE '' END
+                    || '). '
+                    || CASE WHEN c.tier = 'insufficient'
+                            THEN 'Cần ≥ ' || %(min_n)s || ' lượt nhắc và ≥ ' || %(min_neg)s || ' lời chê mới đánh giá; hiện chỉ theo dõi.'
+                            ELSE COALESCE(a.action, 'Đọc các review chê để xác định nguyên nhân.') END,
+                    %(data_as_of)s,
+                    %(run_id)s
+                FROM classified c
+                LEFT JOIN actions a ON a.aspect_id = c.aspect_id
+                WHERE c.tier IS NOT NULL;
                 """,
-                (prediction_set_id, prediction_set_id, data_as_of, run_id),
+                {
+                    "ps": prediction_set_id,
+                    "lcw": last_complete_week,
+                    "anchor": anchor_date,
+                    "weeks": ALERT_RECENT_WEEKS,
+                    "min_n": ALERT_MIN_MENTIONS,
+                    "min_neg": ALERT_MIN_NEGATIVES,
+                    "min_excess": ALERT_MIN_EXCESS,
+                    "action_aspects": list(ACTION_BY_ASPECT),
+                    "action_texts": list(ACTION_BY_ASPECT.values()),
+                    "data_as_of": data_as_of,
+                    "run_id": run_id,
+                },
             )
             n_alert = cur.rowcount
 

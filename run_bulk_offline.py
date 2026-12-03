@@ -1,6 +1,6 @@
 """Backfill ABSA offline: Silver (Neon) -> AI (E1) -> public.absa_prediction / absa_aspect (Neon).
 
-    python run_bulk_offline.py export                 # Silver có text -> requests JSONL (mặc định: TẤT CẢ, chạy lại từ đầu)
+    python run_bulk_offline.py export                 # Silver có text NLP (kể cả chỉ có tiêu đề) -> requests JSONL (mặc định: TẤT CẢ, chạy lại từ đầu)
     python run_bulk_offline.py export --only-missing  # chỉ review chưa có kết quả ok
     python run_bulk_offline.py bundle                 # zip để chạy infer trên Colab (scripts/backfill_colab.ipynb)
     python run_bulk_offline.py infer --llm-target colab --launch   # trên Colab: tự bật vLLM, 64 request song song
@@ -77,7 +77,7 @@ def cmd_export(only_missing: bool) -> None:
         SELECT s.review_key, s.content_hash, s.category_id, s.full_text_for_nlp, s.review_text_clean,
                s.has_text, s.event_id, s.ingest_mode
         FROM public.silver_reviews_clean s
-        WHERE s.has_text
+        WHERE COALESCE(NULLIF(TRIM(s.full_text_for_nlp), ''), NULLIF(TRIM(s.review_text_clean), '')) IS NOT NULL
     """
     if only_missing:
         sql += """
