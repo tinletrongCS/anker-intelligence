@@ -225,7 +225,7 @@ export function ProductDashboard() {
                 },
                 {
                   key: 'l',
-                  header: 'Kết quả AI',
+                  header: 'Nhãn ABSA',
                   width: 200,
                   render: (r) => <AiResult status={r.absa_status} predictions={r.predictions} />,
                 },

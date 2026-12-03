@@ -197,7 +197,6 @@ def test_alerts_filter_count_and_sort_without_downloading_all_pages(client, db):
     for index in range(205):
         db.add(
             Alert(
-                alert_id=1000 + index,
                 window_type="28d" if index % 2 else "week",
                 window_start=sample.window_start + timedelta(weeks=index + 1),
                 scope="product",
