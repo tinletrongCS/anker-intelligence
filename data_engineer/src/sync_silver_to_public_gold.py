@@ -51,8 +51,10 @@ STAGE_COLUMNS = (
 
 # Alert = việc cần làm cho người bán. Ngưỡng đếm theo LƯỢT NHẮC aspect trong kỳ (alert.support_n).
 ALERT_RECENT_WEEKS = 8      # chỉ sinh alert cho 8 tuần gần nhất đã đủ ngày (+ kỳ 28 ngày hiện tại)
-ALERT_MIN_MENTIONS = 20     # dưới ngưỡng -> insufficient_sample (trừ safety_hazard)
-ALERT_MIN_NEGATIVES = 5
+# Ngưỡng theo phạm vi: một sản phẩm ít review hơn cả nhóm hàng (kỳ 28 ngày gần nhất chỉ 13/550 cặp sản phẩm x aspect
+# có >= 20 lượt nhắc), nên cấp sản phẩm dùng ngưỡng thấp hơn. Dưới ngưỡng -> insufficient_sample (trừ safety_hazard).
+ALERT_MIN_MENTIONS = {"category": 20, "product": 10}
+ALERT_MIN_NEGATIVES = {"category": 5, "product": 3}
 ALERT_MIN_EXCESS = 3        # emerging cần vượt baseline ít nhất 3 lời chê, không chỉ tăng tỷ lệ
 
 _QA = "Gửi QA kiểm tra lô hàng gần đây; so sánh với sản phẩm cùng dòng."
@@ -491,7 +493,11 @@ def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> 
                     )
                 ),
                 recent AS (
-                    SELECT *, baseline_neg::double precision / NULLIF(baseline_n, 0) AS baseline_rate
+                    SELECT
+                        *,
+                        baseline_neg::double precision / NULLIF(baseline_n, 0) AS baseline_rate,
+                        CASE scope WHEN 'product' THEN %(min_n_product)s ELSE %(min_n_category)s END AS min_n,
+                        CASE scope WHEN 'product' THEN %(min_neg_product)s ELSE %(min_neg_category)s END AS min_neg
                     FROM scoped
                     WHERE (window_type = 'week' AND window_start BETWEEN %(lcw)s::date - 7 * (%(weeks)s - 1) AND %(lcw)s::date)
                        OR (window_type = '28d' AND window_start = %(anchor)s::date - 27)
@@ -502,13 +508,13 @@ def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> 
                         negative_count - support_n * COALESCE(baseline_rate, 0) AS excess,
                         CASE
                             WHEN aspect_id = 'safety_hazard' THEN 'urgent'
-                            WHEN support_n < %(min_n)s OR negative_count < %(min_neg)s THEN 'insufficient'
-                            WHEN COALESCE(baseline_n, 0) >= %(min_n)s
+                            WHEN support_n < min_n OR negative_count < min_neg THEN 'insufficient'
+                            WHEN COALESCE(baseline_n, 0) >= min_n
                                  AND negative_rate - baseline_rate >= 0.05
                                  AND (baseline_rate = 0 OR negative_rate / baseline_rate >= 1.5)
                                  AND negative_count - support_n * baseline_rate >= %(min_excess)s
                                 THEN 'act'
-                            WHEN COALESCE(baseline_n, 0) >= %(min_n)s
+                            WHEN COALESCE(baseline_n, 0) >= min_n
                                  AND negative_rate - baseline_rate >= 0.03
                                 THEN 'watch'
                         END AS tier
@@ -535,7 +541,7 @@ def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> 
                     || CASE WHEN c.excess >= 1 THEN ', vượt ~' || ROUND(c.excess::numeric) || ' lời chê' ELSE '' END
                     || '). '
                     || CASE WHEN c.tier = 'insufficient'
-                            THEN 'Cần ≥ ' || %(min_n)s || ' lượt nhắc và ≥ ' || %(min_neg)s || ' lời chê mới đánh giá; hiện chỉ theo dõi.'
+                            THEN 'Cần ≥ ' || c.min_n || ' lượt nhắc và ≥ ' || c.min_neg || ' lời chê mới đánh giá; hiện chỉ theo dõi.'
                             ELSE COALESCE(a.action, 'Đọc các review chê để xác định nguyên nhân.') END,
                     %(data_as_of)s,
                     %(run_id)s
@@ -548,8 +554,10 @@ def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> 
                     "lcw": last_complete_week,
                     "anchor": anchor_date,
                     "weeks": ALERT_RECENT_WEEKS,
-                    "min_n": ALERT_MIN_MENTIONS,
-                    "min_neg": ALERT_MIN_NEGATIVES,
+                    "min_n_product": ALERT_MIN_MENTIONS["product"],
+                    "min_n_category": ALERT_MIN_MENTIONS["category"],
+                    "min_neg_product": ALERT_MIN_NEGATIVES["product"],
+                    "min_neg_category": ALERT_MIN_NEGATIVES["category"],
                     "min_excess": ALERT_MIN_EXCESS,
                     "action_aspects": list(ACTION_BY_ASPECT),
                     "action_texts": list(ACTION_BY_ASPECT.values()),
