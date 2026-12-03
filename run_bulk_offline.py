@@ -1,11 +1,12 @@
 """Backfill ABSA offline: Silver (Neon) -> AI (E1) -> public.absa_prediction / absa_aspect (Neon).
 
-    python run_bulk_offline.py export                 # Silver có text -> requests JSONL (mặc định: TẤT CẢ, chạy lại từ đầu)
+    python run_bulk_offline.py export                 # Silver có text NLP (kể cả chỉ có tiêu đề) -> requests JSONL (mặc định: TẤT CẢ, chạy lại từ đầu)
     python run_bulk_offline.py export --only-missing  # chỉ review chưa có kết quả ok
     python run_bulk_offline.py bundle                 # zip để chạy infer trên Colab (scripts/backfill_colab.ipynb)
     python run_bulk_offline.py infer --llm-target colab --launch   # trên Colab: tự bật vLLM, 64 request song song
     python run_bulk_offline.py infer --llm-target local            # máy có GPU đang chạy share_llm (cần ABSA_LLM_API_KEY)
     python run_bulk_offline.py upload                 # kết quả -> Neon (ghi đè kết quả cũ khi export là chạy lại toàn bộ)
+    python run_bulk_offline.py upload --prune         # như trên + xoá kết quả cũ của prediction_set mà lần này không ghi tới
 
 - Request dựng bằng ingestion common_config.build_absa_request (cùng hàm DI dùng cho Kafka, gồm đổi dấu " -> ').
 - infer chạy pipeline.run_worker --mode jsonl: có tqdm, resume theo commits.log nếu bị ngắt (chạy lại đúng lệnh).
@@ -76,7 +77,7 @@ def cmd_export(only_missing: bool) -> None:
         SELECT s.review_key, s.content_hash, s.category_id, s.full_text_for_nlp, s.review_text_clean,
                s.has_text, s.event_id, s.ingest_mode
         FROM public.silver_reviews_clean s
-        WHERE s.has_text
+        WHERE COALESCE(NULLIF(TRIM(s.full_text_for_nlp), ''), NULLIF(TRIM(s.review_text_clean), '')) IS NOT NULL
     """
     if only_missing:
         sql += """
@@ -160,7 +161,25 @@ def cmd_infer(llm_target: str, concurrency: int | None, launch: bool) -> int:
     return rc
 
 
-def cmd_upload(results: Path, db_batch: int, overwrite_ok: bool | None) -> None:
+PRUNE_SQL = """
+DELETE FROM public.absa_prediction
+WHERE prediction_set_id = ANY(%s) AND stored_at < %s
+"""  # absa_aspect đi theo (ON DELETE CASCADE)
+
+
+def prune_stale(conn, sets: list[str], upload_started) -> int:
+    """Xoá kết quả của các prediction_set mà lần upload này không ghi tới (stored_at cũ hơn lúc bắt đầu upload).
+
+    Gồm: review không còn trong file (data/model cũ) và kết quả ok cũ mà kết quả lỗi mới không được phép ghi đè.
+    """
+    with conn.cursor() as cur:
+        cur.execute(PRUNE_SQL, (sets, upload_started))
+        deleted = cur.rowcount
+    conn.commit()
+    return deleted
+
+
+def cmd_upload(results: Path, db_batch: int, overwrite_ok: bool | None, prune: bool = False) -> None:
     import psycopg2
     from tqdm import tqdm
 
@@ -172,8 +191,12 @@ def cmd_upload(results: Path, db_batch: int, overwrite_ok: bool | None) -> None:
 
     if not results.exists():
         sys.exit(f"Không thấy {results}")
+    if prune and (not EXPORT_META.exists() or json.loads(EXPORT_META.read_text())["only_missing"]):
+        sys.exit("--prune chỉ dùng khi export là chạy lại toàn bộ (không --only-missing): nếu không sẽ xoá kết quả còn đúng.")
     if overwrite_ok is None:  # mặc định theo lần export: chạy lại toàn bộ -> kết quả mới thay kết quả cũ
         overwrite_ok = not json.loads(EXPORT_META.read_text())["only_missing"] if EXPORT_META.exists() else False
+    if prune and not overwrite_ok:
+        sys.exit("--prune cần ghi đè kết quả ok (không dùng cùng --keep-ok): nếu không sẽ xoá kết quả ok không được ghi lại.")
     rows, bad = [], 0
     for line in results.open(encoding="utf-8"):
         if line.strip():
@@ -184,6 +207,10 @@ def cmd_upload(results: Path, db_batch: int, overwrite_ok: bool | None) -> None:
                 rows.append(parsed)
     totals = {"received": 0, "matched": 0, "written": 0, "aspects": 0}
     with psycopg2.connect(neon_dsn()) as conn:
+        with conn.cursor() as cur:  # giờ DB (cùng đồng hồ với stored_at = now() trong sink)
+            cur.execute("SELECT clock_timestamp()")
+            upload_started = cur.fetchone()[0]
+        conn.commit()
         bar = tqdm(total=len(rows), desc="Upload Neon", unit="review", dynamic_ncols=True)
         for start in range(0, len(rows), db_batch):
             st = flush_absa(conn, rows[start : start + db_batch], overwrite_ok=overwrite_ok)
@@ -192,6 +219,8 @@ def cmd_upload(results: Path, db_batch: int, overwrite_ok: bool | None) -> None:
             bar.update(len(rows[start : start + db_batch]))
             bar.set_postfix(written=totals["written"], unmatched=totals["received"] - totals["matched"])
         bar.close()
+        sets = sorted({r["prediction_set_id"] for r in rows})
+        totals["pruned"] = prune_stale(conn, sets, upload_started) if prune and rows else 0
     print(json.dumps({"results": len(rows), "invalid_lines": bad, "overwrite_ok": overwrite_ok, **totals,
                       "unmatched_no_revision": totals["received"] - totals["matched"]}, indent=2))  # fmt: skip
     if totals["received"] > totals["matched"]:
@@ -215,6 +244,8 @@ def main() -> int:
     g = p_up.add_mutually_exclusive_group()
     g.add_argument("--overwrite-ok", dest="overwrite_ok", action="store_true", default=None)
     g.add_argument("--keep-ok", dest="overwrite_ok", action="store_false")
+    p_up.add_argument("--prune", action="store_true",
+                      help="Sau upload: xoá kết quả cũ của prediction_set không có trong file (chỉ khi export toàn bộ)")
     args = parser.parse_args()
     if args.cmd == "export":
         cmd_export(args.only_missing)
@@ -223,7 +254,7 @@ def main() -> int:
     elif args.cmd == "infer":
         return cmd_infer(args.llm_target, args.concurrency, args.launch)
     elif args.cmd == "upload":
-        cmd_upload(args.results, args.db_batch, args.overwrite_ok)
+        cmd_upload(args.results, args.db_batch, args.overwrite_ok, args.prune)
     return 0
 
 

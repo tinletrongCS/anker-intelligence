@@ -729,9 +729,11 @@ def text_for_absa_model(text: str) -> str:
 
 
 def build_absa_request(silver_row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """absa_request_v1 — chỉ khi has_text. AI chưa lưu thì request nằm trên Kafka bulk/live."""
-    if not silver_row.get("has_text"):
-        return None
+    """absa_request_v1 — khi có text cho NLP (full_text_for_nlp, không có thì review_text_clean).
+
+    Không dựa vào has_text (chỉ xét thân review): review chỉ có tiêu đề vẫn được phân tích, khớp với Gold
+    (review_revision.text = cùng text này, nên Gold tính nó là review có text đang chờ ABSA).
+    AI chưa lưu thì request nằm trên Kafka bulk/live."""
     text = nlp_text_for_hash(silver_row.get("full_text_for_nlp"), silver_row.get("review_text_clean"))
     if not text:
         return None

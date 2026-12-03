@@ -13,7 +13,7 @@ Luồng khớp slide + contract anker-intelligence:
     -> revision detection        content_hash = md5(text)
     -> Silver clean              public.silver_reviews_clean
                                  + silver.anker.reviews.clean.v1
-    -> ABSA queue (has_text)     absa.requests.bulk.v1 / live.v1
+    -> ABSA queue (có text NLP)  absa.requests.bulk.v1 / live.v1 (tiêu đề hoặc thân, xem build_absa_request)
 
 Giữ nguyên luật làm sạch: UDF gọi `spark_cleaning.process_raw_payload`,
 vốn dùng chung `common_config` với `cleaning_consumer.py` (consumer cũ

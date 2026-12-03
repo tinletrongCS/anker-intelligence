@@ -119,7 +119,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         total = int(cur.fetchone()[0])
         cur.execute(
             """
-            SELECT CASE WHEN has_text THEN 'has_text (-> AI)' ELSE 'no_text' END, COUNT(*)
+            SELECT CASE WHEN has_text THEN 'has_text (body)' ELSE 'no_body' END, COUNT(*)
             FROM public.silver_reviews_clean
             GROUP BY 1 ORDER BY 2 DESC
             """

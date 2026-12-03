@@ -193,6 +193,15 @@ class TestSilverHandoff(unittest.TestCase):
         self.assertIn('"NOT"', silver_q["full_text_for_nlp"])  # Silver giữ nguyên text gốc
         self.assertEqual(silver_q["content_hash"], compute_content_hash('Bad. Does "NOT" work with pixel'))
 
+    def test_absa_request_for_title_only_review(self) -> None:
+        """Thân review rỗng nhưng còn tiêu đề: has_text=False nhưng vẫn gửi AI (theo full_text_for_nlp)."""
+        silver = {"review_key": "t1", "content_hash": "h", "category_id": "cable", "has_text": False,
+                  "full_text_for_nlp": 'Great "cable"', "review_text_clean": ""}
+        req = build_absa_request(silver)
+        assert req is not None
+        self.assertEqual(req["text"], "Great 'cable'")
+        self.assertIsNone(build_absa_request({**silver, "full_text_for_nlp": "  ", "review_text_clean": ""}))
+
 
 if __name__ == "__main__":
     unittest.main()
