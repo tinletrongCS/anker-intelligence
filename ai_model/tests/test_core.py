@@ -166,3 +166,30 @@ def test_malformed_json_twice_stays_invalid_and_other_errors_are_not_retried(tax
     backend = FakeBackend(done(model_json(("not_an_aspect", "positive", "Sạc nhanh"))))
     result = make_core(taxonomy, backend).analyze(review)
     assert result.status is PredictionStatus.invalid_output and len(backend.calls) == 1
+
+
+def test_quote_safe_text_first_then_original_on_invalid_output(taxonomy, review):
+    """Lần đầu gửi bản đổi " -> '; ra invalid_output thì gửi lại text gốc (vd. 'macbook 12"' là ký hiệu inch)."""
+    inch = review.model_copy(update={"text": 'Charges iphone, but did not work with macbook 12"'})
+    good = model_json(("charging_speed", "positive", "Charges iphone"))
+    backend = FakeBackend(done("{", "length"), done("{", "length"), done(good))
+    result = make_core(taxonomy, backend).analyze(inch)
+    assert result.status is PredictionStatus.ok
+    assert len(backend.calls) == 3  # bản an toàn: 384 + 768 token, rồi text gốc
+    assert "12'" in backend.calls[0]["messages"][-1]["content"]
+    assert '12"' in backend.calls[2]["messages"][-1]["content"]
+
+
+def test_evidence_keeps_original_quotes(taxonomy, review):
+    quoted = review.model_copy(update={"text": 'Box says "fast charging" and it really is'})
+    backend = FakeBackend(done(model_json(("charging_speed", "positive", "says 'fast charging' and it"))))
+    result = make_core(taxonomy, backend).analyze(quoted)
+    assert result.status is PredictionStatus.ok and len(backend.calls) == 1
+    evidence = result.predictions[0]
+    assert evidence.evidence_text == 'says "fast charging" and it' and evidence.evidence_grounded
+
+
+def test_text_without_quotes_is_sent_once(taxonomy, review):
+    backend = FakeBackend(done(model_json(("not_an_aspect", "positive", "x"))))
+    assert make_core(taxonomy, backend).analyze(review).status is PredictionStatus.invalid_output
+    assert len(backend.calls) == 1

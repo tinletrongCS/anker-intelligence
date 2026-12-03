@@ -8,7 +8,7 @@
     python run_bulk_offline.py upload                 # kết quả -> Neon (ghi đè kết quả cũ khi export là chạy lại toàn bộ)
     python run_bulk_offline.py upload --prune         # như trên + xoá kết quả cũ của prediction_set mà lần này không ghi tới
 
-- Request dựng bằng ingestion common_config.build_absa_request (cùng hàm DI dùng cho Kafka, gồm đổi dấu " -> ').
+- Request dựng bằng ingestion common_config.build_absa_request (cùng hàm DI dùng cho Kafka; text gốc, AI core tự xử lý dấu ").
 - infer chạy pipeline.run_worker --mode jsonl: có tqdm, resume theo commits.log nếu bị ngắt (chạy lại đúng lệnh).
 - upload dùng chung sink với Kafka (ingestion absa_results_consumer.flush_absa): map (review_key, content_hash)
   -> review_revision, upsert absa_prediction + absa_aspect; chạy lại nhiều lần an toàn.

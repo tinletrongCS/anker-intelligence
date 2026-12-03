@@ -112,3 +112,26 @@ def locate_evidence(raw: str, evidence: str) -> str | None:
     start = spans[index][0]
     end = spans[index + len(norm_needle) - 1][1]
     return raw[start:end]
+
+
+def quote_safe_text(text: str) -> str:
+    """Bản text gửi model ở lần đầu: đổi dấu " thành ' (cùng độ dài, ký tự đổi 1-1).
+
+    Model E1 chép evidence nguyên văn nhưng không escape " trong JSON -> output hỏng (25/28 lỗi production 2026-12-02).
+    Đổi dấu lại có thể làm hỏng review dùng " làm ký hiệu inch (vd. 'macbook 12"' thành '12\'' -> model lặp tới hết
+    token), nên AbsaCore thử lại với text gốc khi lần đầu ra invalid_output. Request (DI) luôn mang text gốc.
+    """
+    return text.replace('"', "'")
+
+
+def restore_evidence_quotes(result, *, sent: str, original: str):
+    """Evidence tìm trên text đã gửi -> lấy đúng đoạn đó trên text gốc (đổi dấu giữ nguyên vị trí ký tự)."""
+    if sent == original or not result.predictions:
+        return result
+    restored = []
+    for p in result.predictions:
+        index = sent.find(p.evidence_text) if p.evidence_grounded else -1
+        if index >= 0:
+            p = p.model_copy(update={"evidence_text": original[index : index + len(p.evidence_text)]})
+        restored.append(p)
+    return result.model_copy(update={"predictions": restored})
