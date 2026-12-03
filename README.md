@@ -267,8 +267,13 @@ npm run dev                 # http://localhost:5173
 | Dashboard sản phẩm | `/products/:uid` | Tỷ lệ chê theo kỳ, lượt chê kỳ gần nhất, đánh giá gần đây |
 | Đánh giá khách hàng | `/reviews` | Lọc theo nhóm, sản phẩm, khía cạnh, cảm xúc, trạng thái AI; tô sáng bằng chứng |
 | Chi tiết đánh giá | `/reviews/:uid` | Nội dung, nhãn AI và bằng chứng |
-| Việc cần làm | `/alerts` | Hai bảng theo sản phẩm và danh mục; mặc định kỳ 28 ngày, ẩn chưa đủ mẫu; ưu tiên phản ánh an toàn |
+| Việc cần làm | `/alerts` | Chuyển giữa bảng theo sản phẩm và danh mục; mặc định kỳ 28 ngày, ẩn chưa đủ mẫu; ưu tiên phản ánh an toàn |
 | Danh mục & tình trạng | `/data` | Mốc cập nhật, taxonomy |
+
+Chuông góc dưới trái hiển thị số mục cần chú ý trong kỳ 28 ngày và xem nhanh 6 mục ưu tiên.
+Thông báo nổi xuất hiện khi số lượng hoặc các mục ưu tiên thay đổi; trình duyệt nhớ kết quả đã nhắc
+để tránh lặp khi xuất bản lại Gold. Chuông dùng một request GET riêng, kiểm tra mỗi 60 giây khi tab hiển thị.
+Đây là thông báo trong ứng dụng, chỉ hoạt động khi web đang mở, không ghi dữ liệu vào database.
 
 Quy tắc khi sửa frontend:
 - Chỉ hiển thị số API trả về, không tự tính lại KPI.
