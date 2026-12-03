@@ -27,6 +27,7 @@ backoff_max_s = 8.0
 max_chars = 1500                # độ dài text tối đa đưa vào prompt (cắt có ghi cờ)
 max_tokens = 384                # giới hạn output của model
 length_retry_max_tokens = 768   # finish_reason=length: thử lại đúng một lần với giới hạn này
+malformed_json_retries = 1      # JSON hỏng (output bị cắt giữa chuỗi khi batch): gọi lại model tối đa 1 lần
 
 # Tham số `vllm serve` cho scripts/serve_vllm.sh (baseline S1). served-model-name = llm.model,
 # host/port phải khớp llm.base_url. Thử một biến bằng ABSA_SERVE_<KEY>, vd. ABSA_SERVE_ENFORCE_EAGER=false.

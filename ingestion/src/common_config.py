@@ -426,8 +426,8 @@ def normalize_product_brand_and_category(
 
 
 HANDOFF_VIEW_SQL = """
-DROP VIEW IF EXISTS vw_prod_cleaned_reviews;
-CREATE VIEW vw_prod_cleaned_reviews AS
+DROP VIEW IF EXISTS silver_vw_prod_cleaned_reviews;
+CREATE VIEW silver_vw_prod_cleaned_reviews AS
 SELECT
     review_id,
     event_id,
@@ -503,8 +503,8 @@ FROM (
                 r.helpful_vote DESC,
                 r.ingest_timestamp DESC
         ) AS _dedupe_rn
-    FROM fact_cleaned_reviews r
-    JOIN dim_products p ON p.parent_asin = r.parent_asin
+    FROM silver_fact_cleaned_reviews r
+    JOIN de_lakehouse.bronze_dim_products p ON p.parent_asin = r.parent_asin
     WHERE r.is_test = FALSE
       AND p.brand_normalized = 'Anker'
       AND p.is_official_store = TRUE
@@ -516,11 +516,64 @@ WHERE _dedupe_rn = 1;
 """
 
 
-LAKEHOUSE_DDL = """
-CREATE SCHEMA IF NOT EXISTS de_lakehouse;
+# Quy ước đặt tên (02/12/2026): tiền tố theo tầng dữ liệu.
+#   bronze_* : schema de_lakehouse — CHỈ dữ liệu thô: bronze_raw_reviews (review gốc) + bronze_dim_products.
+#   silver_* : schema public (Postgres local của R1) — dữ liệu đã làm sạch.
+#   gold_*   : bảng serving trên Neon (R2 sync), không do R1 tạo.
 
+# Đổi tên một lần cho DB local đã chạy theo tên cũ (dim_products, fact_cleaned_reviews, de_lakehouse.silver_*).
+# Chạy lại an toàn: mỗi bước chỉ làm khi còn tên cũ và chưa có tên mới.
+LEGACY_RENAME_SQL = """
+CREATE SCHEMA IF NOT EXISTS de_lakehouse;
+DO $$
+BEGIN
+    IF to_regclass('public.dim_products') IS NOT NULL AND to_regclass('de_lakehouse.bronze_dim_products') IS NULL THEN
+        ALTER TABLE public.dim_products RENAME TO bronze_dim_products;
+        ALTER TABLE public.bronze_dim_products SET SCHEMA de_lakehouse;
+    END IF;
+    IF to_regclass('public.fact_cleaned_reviews') IS NOT NULL
+       AND to_regclass('public.silver_fact_cleaned_reviews') IS NULL THEN
+        ALTER TABLE public.fact_cleaned_reviews RENAME TO silver_fact_cleaned_reviews;
+    END IF;
+    IF to_regclass('de_lakehouse.silver_reviews_clean') IS NOT NULL
+       AND to_regclass('public.silver_reviews_clean') IS NULL THEN
+        ALTER TABLE de_lakehouse.silver_reviews_clean SET SCHEMA public;
+    END IF;
+    IF to_regclass('de_lakehouse.silver_reviews_filtered') IS NOT NULL
+       AND to_regclass('public.silver_reviews_filtered') IS NULL THEN
+        ALTER TABLE de_lakehouse.silver_reviews_filtered SET SCHEMA public;
+    END IF;
+END $$;
+DROP VIEW IF EXISTS public.vw_prod_cleaned_reviews;
+DROP VIEW IF EXISTS de_lakehouse.vw_silver_reviews_for_gold;
+"""
+
+# Bronze raw: mỗi review gốc đúng như file nguồn (payload), kèm metadata lúc đẩy lên Kafka.
+# raw_hash = sha256(payload chuẩn hóa) -> đẩy lại cùng file không nhân bản; review bị sửa (text khác) vẫn có dòng riêng.
+BRONZE_RAW_DDL = """
+CREATE SCHEMA IF NOT EXISTS de_lakehouse;
+CREATE TABLE IF NOT EXISTS de_lakehouse.bronze_raw_reviews (
+    raw_hash             CHAR(64) PRIMARY KEY,
+    event_id             UUID NOT NULL,
+    parent_asin          TEXT,
+    asin                 TEXT,
+    user_id              TEXT,
+    review_timestamp_ms  BIGINT,
+    batch_id             TEXT NOT NULL,
+    is_test              BOOLEAN NOT NULL DEFAULT FALSE,
+    ingest_timestamp     TIMESTAMPTZ NOT NULL,
+    source_topic         TEXT NOT NULL,
+    payload              JSONB NOT NULL,
+    loaded_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_bronze_raw_batch ON de_lakehouse.bronze_raw_reviews (batch_id);
+CREATE INDEX IF NOT EXISTS idx_bronze_raw_parent ON de_lakehouse.bronze_raw_reviews (parent_asin);
+"""
+
+
+SILVER_DDL = """
 -- Silver #1: review đã clean (Anker + 5 ngành). AI chưa chạy vẫn nằm đây.
-CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_clean (
+CREATE TABLE IF NOT EXISTS public.silver_reviews_clean (
     review_key           TEXT PRIMARY KEY,
     event_id             TEXT,
     product_key          TEXT NOT NULL,
@@ -543,24 +596,7 @@ CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_clean (
     processed_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Silver #2: kết quả ABSA (R3 → R1 sink). Chưa có dòng = pending AI.
-CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_absa (
-    review_key           TEXT NOT NULL,
-    content_hash         TEXT NOT NULL,
-    prediction_set_id    TEXT NOT NULL,
-    status               TEXT NOT NULL,
-    error_message        TEXT,
-    predictions          JSONB NOT NULL DEFAULT '[]'::jsonb,
-    predicted_at         TIMESTAMPTZ NOT NULL,
-    event_id             TEXT,
-    stored_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (review_key, content_hash, prediction_set_id)
-);
-
-CREATE INDEX IF NOT EXISTS ix_silver_absa_status
-    ON de_lakehouse.silver_reviews_absa (status);
-
-CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_filtered (
+CREATE TABLE IF NOT EXISTS public.silver_reviews_filtered (
     review_key           TEXT PRIMARY KEY,
     event_id             TEXT,
     product_key          TEXT,
@@ -574,54 +610,49 @@ CREATE TABLE IF NOT EXISTS de_lakehouse.silver_reviews_filtered (
     processed_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Gold đọc join: clean ⟕ absa (pending khi absa IS NULL).
-CREATE OR REPLACE VIEW de_lakehouse.vw_silver_reviews_for_gold AS
-SELECT
-    c.review_key,
-    c.content_hash,
-    c.product_key,
-    c.parent_asin,
-    c.category_id,
-    c.brand_normalized,
-    c.rating,
-    c.full_text_for_nlp,
-    c.has_text,
-    c.review_created_at,
-    c.fetched_at,
-    c.batch_id,
-    a.prediction_set_id,
-    a.status AS absa_status,
-    a.predictions,
-    a.predicted_at,
-    CASE
-        WHEN NOT c.has_text THEN 'no_text'
-        WHEN a.review_key IS NULL THEN 'pending'
-        ELSE a.status
-    END AS analysis_status
-FROM de_lakehouse.silver_reviews_clean c
-LEFT JOIN de_lakehouse.silver_reviews_absa a
-    ON a.review_key = c.review_key
-   AND a.content_hash = c.content_hash;
+-- Kết quả ABSA không lưu ở local: absa_results_consumer ghi thẳng public.absa_prediction + absa_aspect (serving).
 """
 
 
-def ensure_handoff_schema(conn: Any) -> None:
-    """Bổ sung cột category v2 + khóa dedupe xuyên listing, view bàn giao, lakehouse silver."""
+def ensure_bronze_raw_schema(conn: Any) -> None:
+    """Tạo de_lakehouse.bronze_raw_reviews nếu chưa có (bronze_ingest gọi trước khi ghi)."""
     with conn.cursor() as cur:
-        cur.execute("ALTER TABLE dim_products ADD COLUMN IF NOT EXISTS category_id VARCHAR(32)")
-        cur.execute("ALTER TABLE fact_cleaned_reviews ADD COLUMN IF NOT EXISTS category_id VARCHAR(32)")
-        cur.execute("ALTER TABLE fact_cleaned_reviews ADD COLUMN IF NOT EXISTS cross_listing_key VARCHAR(64)")
+        cur.execute(BRONZE_RAW_DDL)
+    conn.commit()
+
+
+def ensure_silver_schema(conn: Any) -> None:
+    """Chỉ bảng Silver (public.silver_reviews_clean/filtered): tạo nếu chưa có, bổ sung cột còn thiếu.
+
+    Dùng cho DB không có bảng vận hành của R1 (vd. Neon: Silver + Gold), nơi ensure_handoff_schema không chạy được.
+    """
+    with conn.cursor() as cur:
+        cur.execute(SILVER_DDL)
+        cur.execute("ALTER TABLE public.silver_reviews_clean ADD COLUMN IF NOT EXISTS ingest_mode TEXT")
+        cur.execute("ALTER TABLE public.silver_reviews_clean ADD COLUMN IF NOT EXISTS product_title TEXT")
+        cur.execute("ALTER TABLE public.silver_reviews_filtered ADD COLUMN IF NOT EXISTS product_title TEXT")
+    conn.commit()
+
+
+def ensure_handoff_schema(conn: Any) -> None:
+    """Đổi tên bảng cũ, cột category v2 + khóa dedupe xuyên listing, view bàn giao, bảng bronze/silver."""
+    with conn.cursor() as cur:
+        cur.execute(LEGACY_RENAME_SQL)
+        cur.execute("ALTER TABLE de_lakehouse.bronze_dim_products ADD COLUMN IF NOT EXISTS category_id VARCHAR(32)")
+        cur.execute("ALTER TABLE silver_fact_cleaned_reviews ADD COLUMN IF NOT EXISTS category_id VARCHAR(32)")
+        cur.execute("ALTER TABLE silver_fact_cleaned_reviews ADD COLUMN IF NOT EXISTS cross_listing_key VARCHAR(64)")
         cur.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS uq_reviews_cross_listing
-                ON fact_cleaned_reviews (cross_listing_key)
+                ON silver_fact_cleaned_reviews (cross_listing_key)
                 WHERE cross_listing_key IS NOT NULL AND is_test = FALSE
             """
         )
         drop_sql, create_sql = HANDOFF_VIEW_SQL.split("CREATE VIEW", 1)
         cur.execute(drop_sql)
         cur.execute("CREATE VIEW" + create_sql)
-        cur.execute(LAKEHOUSE_DDL)
+        cur.execute(BRONZE_RAW_DDL)
+        cur.execute(SILVER_DDL)
     conn.commit()
 
 
@@ -688,6 +719,15 @@ def build_silver_clean_record(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def text_for_absa_model(text: str) -> str:
+    """Text gửi AI: đổi dấu " thành '.
+
+    Model E1 chép evidence nguyên văn nhưng không escape " trong JSON -> output hỏng (invalid_output, 25/28 lỗi
+    production 2026-12-02). Chỉ đổi text trong request; Silver, content_hash và text hiển thị giữ nguyên dấu ".
+    """
+    return text.replace('"', "'")
+
+
 def build_absa_request(silver_row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """absa_request_v1 — chỉ khi has_text. AI chưa lưu thì request nằm trên Kafka bulk/live."""
     if not silver_row.get("has_text"):
@@ -700,7 +740,7 @@ def build_absa_request(silver_row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "review_key": silver_row["review_key"],
         "content_hash": silver_row["content_hash"],
         "category_id": silver_row["category_id"],
-        "text": text,
+        "text": text_for_absa_model(text),
         "prediction_set_id": None,
         "event_id": silver_row.get("event_id"),
         "ingest_mode": silver_row.get("ingest_mode") or "backfill",

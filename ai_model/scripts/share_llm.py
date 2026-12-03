@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+import yaml
 
 from eval.bench_serving import ServerProcess
 from src.contracts import REQUEST_SCHEMA_VERSION, ReviewInput
@@ -45,8 +46,12 @@ NGROK_API = "http://127.0.0.1:4040/api/tunnels"
 # max_num_seqs=1: 0.09 rev/s; max_num_seqs=4 + fixed 0.25 GiB KV cache + worker --concurrency 4: 0.44 rev/s (x4.9),
 # 95/100 outputs identical to sequential decoding. A fixed KV size keeps vLLM under physical VRAM (WSL/Windows spills
 # to system RAM otherwise). CUDA graphs need nvcc (not installed) -> eager. runtime.toml keeps the frozen E0 profile.
-SHARE_SERVE_ENV = {"ABSA_SERVE_MAX_NUM_SEQS": "4", "ABSA_SERVE_KV_CACHE_MEMORY_GIB": "0.25"}
-WORKER_CONCURRENCY = 4
+# 2026-12-03, E1, 50 requests, sliding-window worker: max_num_seqs=8 + 0.35 GiB: 1.04 rev/s (VRAM 5.09 GB);
+# max_num_seqs=16 + 0.6 GiB KV (19,660 tokens): 1.64 rev/s, VRAM peak 5.34 GB (spill seen at ~5.7 GB), KV peak 75%.
+# The profile itself lives in conf/llm_targets.yaml (target "local") so --launch, share and the worker agree.
+_LOCAL_TARGET = yaml.safe_load((AI_ROOT / "conf" / "llm_targets.yaml").read_text(encoding="utf-8"))["targets"]["local"]
+SHARE_SERVE_ENV = {k: str(v) for k, v in _LOCAL_TARGET["serve_env"].items()}
+WORKER_CONCURRENCY = int(_LOCAL_TARGET["concurrency"])
 SAMPLE = "Charges my phone really fast, but the cable started fraying after two weeks."
 
 

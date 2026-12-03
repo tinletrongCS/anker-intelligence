@@ -20,9 +20,9 @@ k đã publish + commit, message k và mọi message sau nó không publish, kh�
 # src/worker.py
 import json
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
@@ -147,41 +147,62 @@ def run_worker(
 ) -> RunStats:
     """Vòng lặp poll -> xử lý -> publish -> commit. Dừng khi hết message, đủ max_messages hoặc gặp lỗi tạm thời.
 
-    ``concurrency`` = số request gửi đồng thời tới model (nên bằng ``max_num_seqs`` của vLLM)."""
+    ``concurrency`` = số request chạy đồng thời tới model (nên bằng ``max_num_seqs`` của vLLM). Cửa sổ trượt:
+    request nào xong thì lấy message mới ngay (không chờ cả lô), nên GPU luôn có đủ ``concurrency`` request.
+    Publish + commit vẫn theo đúng thứ tự poll; lỗi tạm thời ở message nào thì message đó và các message sau
+    không được publish/commit (sẽ được giao lại)."""
     if concurrency < 1:
         raise ValueError("concurrency phải >= 1")
     stats = RunStats()
     poll_ready = getattr(transport, "poll_ready", None)
+    window: deque[tuple[Message, Future]] = deque()  # theo thứ tự poll; đầu hàng chờ publish/commit
+    max_window = concurrency * 4  # giới hạn số kết quả xong nhưng chưa commit (chờ message đầu hàng)
+
+    def room_for_more() -> bool:
+        running = sum(1 for _m, f in window if not f.done())
+        return (
+            running < concurrency
+            and len(window) < max_window
+            and (max_messages is None or stats.consumed < max_messages)
+        )
+
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        while max_messages is None or stats.consumed < max_messages:
-            room = concurrency if max_messages is None else min(concurrency, max_messages - stats.consumed)
-            first = transport.poll()
-            if first is None:
-                break
-            batch = [first]
-            while len(batch) < room and poll_ready is not None:
-                nxt = poll_ready()
-                if nxt is None:
-                    break
-                batch.append(nxt)
-            stats.consumed += len(batch)
-            futures = [pool.submit(handle_message, core, m, clock) for m in batch]
-            for message, future in zip(batch, futures, strict=True):
-                try:
-                    outcome = future.result()
-                except LLMTransientError as exc:
-                    stats.stopped_on_transient = f"{exc.__class__.__name__}: {exc}"[:ERROR_MESSAGE_MAX_CHARS]
-                    for f in futures:
-                        f.cancel()
-                    return stats
-                transport.publish(outcome)  # exception -> không commit message này và các message sau
-                if outcome.kind == "result":
-                    stats.published_results += 1
+        exhausted = False
+        while True:
+            while not exhausted and room_for_more():
+                if window:
+                    message = poll_ready() if poll_ready is not None else None
+                    if message is None:
+                        break
                 else:
-                    stats.published_dlq += 1
-                stats.by_status[outcome.status] += 1
-                if on_outcome is not None:
-                    on_outcome(message, outcome)
-                transport.commit(message)
-                stats.committed += 1
+                    message = transport.poll()
+                    if message is None:
+                        exhausted = True
+                        break
+                stats.consumed += 1
+                window.append((message, pool.submit(handle_message, core, message, clock)))
+            if not window:
+                break
+            message, future = window[0]
+            if not future.done():
+                wait([f for _m, f in window if not f.done()], return_when=FIRST_COMPLETED)
+                continue
+            window.popleft()
+            try:
+                outcome = future.result()
+            except LLMTransientError as exc:
+                stats.stopped_on_transient = f"{exc.__class__.__name__}: {exc}"[:ERROR_MESSAGE_MAX_CHARS]
+                for _m, f in window:
+                    f.cancel()
+                return stats
+            transport.publish(outcome)  # exception -> không commit message này và các message sau
+            if outcome.kind == "result":
+                stats.published_results += 1
+            else:
+                stats.published_dlq += 1
+            stats.by_status[outcome.status] += 1
+            if on_outcome is not None:
+                on_outcome(message, outcome)
+            transport.commit(message)
+            stats.committed += 1
     return stats

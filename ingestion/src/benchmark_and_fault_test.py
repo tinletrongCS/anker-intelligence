@@ -13,7 +13,7 @@ Các bài test gồm:
      - Xác minh 11/11 lỗi vào đúng `ops_dead_letter_events` theo từng `error_code`.
      - Xác minh 3 bản ghi trùng chỉ còn 1 dòng thắng theo luật tie-breaking.
      - Xác minh gỡ sạch HTML (`<br />`, `&#34;`) và fallback `full_text_for_nlp` khi `text=""`.
-     - Xác minh cô lập 100% khỏi View `vw_prod_cleaned_reviews` (`0` dòng test lọt vào).
+     - Xác minh cô lập 100% khỏi View `silver_vw_prod_cleaned_reviews` (`0` dòng test lọt vào).
   2) Stress & End-to-End Latency Benchmark (`test_perf_...`):
      - Bơm lô 5.000 bản ghi (tùy chỉnh qua `--stress-count`) với `is_test=True`.
      - Đo throughput (msg/s) và độ trễ `avg_cleaning_latency_ms`, `p50`, `p95`, `p99`
@@ -174,8 +174,8 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             f"- **Batch ID:** `{fault['batch_id']}` (`is_test = TRUE`)",
             f"- **Tổng sự kiện tiêm vào Kafka:** `16` (11 lỗi nặng + 3 bản ghi trùng khóa + 1 HTML bẩn + 1 text rỗng)",
             f"- **Tổng bản ghi bắt vào DLQ (`ops_dead_letter_events`):** `{fault['dlq_total']}`",
-            f"- **Tổng bản ghi sạch ghi vào `fact_cleaned_reviews`:** `{fault['cleaned_total']}`",
-            f"- **Số bản ghi test lọt vào View Production (`vw_prod_cleaned_reviews`):** `{fault['prod_view_leak_count']}`",
+            f"- **Tổng bản ghi sạch ghi vào `silver_fact_cleaned_reviews`:** `{fault['cleaned_total']}`",
+            f"- **Số bản ghi test lọt vào View Production (`silver_vw_prod_cleaned_reviews`):** `{fault['prod_view_leak_count']}`",
             "",
             "### Phân loại mã lỗi bắt được trong DLQ",
             "",
@@ -202,7 +202,7 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             f"- **Số bản ghi sạch ghi vào PostgreSQL:** `{stress['ingested_rows']:,}` (đã khử trùng lặp nếu có)",
             f"- **Producer Send Elapsed:** `{stress['producer_elapsed_sec']}s` (`{stress['producer_rate_rps']} msg/s`)",
             f"- **End-to-End Pipeline Throughput:** `{stress['e2e_throughput_rps']} rows/s`",
-            f"- **Số bản ghi test lọt vào `vw_prod_cleaned_reviews`:** `{stress['prod_view_leak_count']}`",
+            f"- **Số bản ghi test lọt vào `silver_vw_prod_cleaned_reviews`:** `{stress['prod_view_leak_count']}`",
             "",
             "| Chỉ số độ trễ (Latency Metric) | Giá trị (ms) |",
             "|---|---:|",
@@ -214,7 +214,7 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             "## 4. Lệnh SQL dọn dữ liệu Test sau khi chụp báo cáo",
             "",
             "```sql",
-            "DELETE FROM fact_cleaned_reviews WHERE is_test = TRUE AND batch_id LIKE 'test_%';",
+            "DELETE FROM silver_fact_cleaned_reviews WHERE is_test = TRUE AND batch_id LIKE 'test_%';",
             "DELETE FROM ops_dead_letter_events WHERE is_test = TRUE AND (batch_id LIKE 'test_%' OR batch_id IS NULL);",
             "```",
             "",
@@ -237,14 +237,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     conn = psycopg2.connect(**pg_cfg.to_psycopg_kwargs())
 
     try:
-        # 0. Pre-flight check: dim_products phải có dữ liệu
+        # 0. Pre-flight check: de_lakehouse.bronze_dim_products phải có dữ liệu
         with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM dim_products;")
+            cur.execute("SELECT COUNT(*) FROM de_lakehouse.bronze_dim_products;")
             prod_count = int(cur.fetchone()[0])
         if prod_count == 0:
-            logger.error("Bảng `dim_products` đang rỗng! Chạy `python src/load_products_meta.py` trước.")
+            logger.error("Bảng `de_lakehouse.bronze_dim_products` đang rỗng! Chạy `python src/load_products_meta.py` trước.")
             return 1
-        logger.info("Pre-flight OK: `dim_products` có %d sản phẩm.", prod_count)
+        logger.info("Pre-flight OK: `de_lakehouse.bronze_dim_products` có %d sản phẩm.", prod_count)
 
         # Tùy chọn tự bật Cleaning Consumer tạm thời
         if args.auto_consumer:
@@ -278,7 +278,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         cleaned_found = wait_for_db_stabilization(
             conn,
-            "SELECT COUNT(*) FROM fact_cleaned_reviews WHERE batch_id = %s",
+            "SELECT COUNT(*) FROM silver_fact_cleaned_reviews WHERE batch_id = %s",
             (fault_batch_id,),
             expected_min=3,
             timeout_sec=args.wait_timeout_sec,
@@ -301,7 +301,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             dlq_by_code = {row[0]: int(row[1]) for row in cur.fetchall()}
 
             cur.execute(
-                "SELECT COUNT(*) FROM vw_prod_cleaned_reviews WHERE batch_id = %s",
+                "SELECT COUNT(*) FROM silver_vw_prod_cleaned_reviews WHERE batch_id = %s",
                 (fault_batch_id,),
             )
             fault_prod_leak = int(cur.fetchone()[0])
@@ -310,7 +310,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             cur.execute(
                 """
                 SELECT verified_purchase, helpful_vote
-                FROM fact_cleaned_reviews
+                FROM silver_fact_cleaned_reviews
                 WHERE batch_id = %s AND user_id LIKE 'TEST_DUP_%%'
                 """,
                 (fault_batch_id,),
@@ -323,7 +323,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             cur.execute(
                 """
                 SELECT review_title_clean, review_text_clean
-                FROM fact_cleaned_reviews
+                FROM silver_fact_cleaned_reviews
                 WHERE batch_id = %s AND user_id LIKE 'TEST_HTML_%%'
                 """,
                 (fault_batch_id,),
@@ -338,7 +338,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             cur.execute(
                 """
                 SELECT is_empty_text, full_text_for_nlp
-                FROM fact_cleaned_reviews
+                FROM silver_fact_cleaned_reviews
                 WHERE batch_id = %s AND user_id LIKE 'TEST_EMPTY_%%'
                 """,
                 (fault_batch_id,),
@@ -370,7 +370,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         expected_min_stress = max(1, int(args.stress_count * 0.95))
         ingested_stress = wait_for_db_stabilization(
             conn,
-            "SELECT COUNT(*) FROM fact_cleaned_reviews WHERE batch_id = %s",
+            "SELECT COUNT(*) FROM silver_fact_cleaned_reviews WHERE batch_id = %s",
             (perf_batch_id,),
             expected_min=expected_min_stress,
             timeout_sec=max(args.wait_timeout_sec, 90.0),
@@ -396,7 +396,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             lat_row = cur.fetchone()
 
             cur.execute(
-                "SELECT COUNT(*) FROM vw_prod_cleaned_reviews WHERE batch_id = %s",
+                "SELECT COUNT(*) FROM silver_vw_prod_cleaned_reviews WHERE batch_id = %s",
                 (perf_batch_id,),
             )
             stress_prod_leak = int(cur.fetchone()[0])
@@ -449,7 +449,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "passed": empty_flag and len(empty_fallback) > 0,
             },
             {
-                "name": "Cô lập 100% dữ liệu test khỏi View vw_prod_cleaned_reviews",
+                "name": "Cô lập 100% dữ liệu test khỏi View silver_vw_prod_cleaned_reviews",
                 "expected": "0 rows leaked",
                 "actual": f"{fault_prod_leak + stress_prod_leak} rows leaked",
                 "passed": (fault_prod_leak + stress_prod_leak) == 0,
@@ -512,7 +512,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             logger.info("Cờ --cleanup-after được bật: Đang dọn dữ liệu test của đợt chạy này...")
             with conn.cursor() as cur:
                 cur.execute(
-                    "DELETE FROM fact_cleaned_reviews WHERE is_test = TRUE AND batch_id IN (%s, %s)",
+                    "DELETE FROM silver_fact_cleaned_reviews WHERE is_test = TRUE AND batch_id IN (%s, %s)",
                     (fault_batch_id, perf_batch_id),
                 )
                 cur.execute(

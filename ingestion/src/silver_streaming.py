@@ -8,7 +8,7 @@ mỗi micro-batch validate -> DLQ, clean, normalize, dedupe review_id +
 watermark, category mapping taxonomy v2, revision detection.
 
 Lọc brand ở logic chính (common_config.is_silver_clean_eligible):
-chỉ Anker chính hãng + đúng 5 ngành vào `de_lakehouse.silver_reviews_clean`;
+chỉ Anker chính hãng + đúng 5 ngành vào `public.silver_reviews_clean`;
 hãng thứ 3 đi `silver_reviews_filtered`, lỗi đi `pipeline.dlq.v1`.
 Ghi PG dạng ON CONFLICT DO UPDATE -> chạy lại/restart không nhân bản dòng.
 

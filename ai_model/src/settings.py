@@ -63,6 +63,7 @@ class _Core(_Section):
     max_chars: int = Field(ge=1)
     max_tokens: int = Field(ge=1)
     length_retry_max_tokens: int = Field(ge=1)
+    malformed_json_retries: int = Field(default=1, ge=0, le=3)
 
 
 class _Serve(_Section):

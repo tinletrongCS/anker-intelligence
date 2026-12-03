@@ -4,7 +4,7 @@ Step 5: Kafka KRaft Cleaning Consumer & Idempotent PostgreSQL Sink
 ==================================================================
 Đọc luồng sự kiện từ `reviews.raw.v1`, thực hiện:
   1. Kiểm tra hợp lệ theo Data Contract v1.0 (JSON parse, required fields,
-     rating in [1..5], timestamp hợp lệ, parent_asin tồn tại trong dim_products).
+     rating in [1..5], timestamp hợp lệ, parent_asin tồn tại trong de_lakehouse.bronze_dim_products).
   2. Bản ghi vi phạm (Hard Reject) -> bọc DLQ Envelope -> đẩy ra topic
      `pipeline.dlq.v1` & ghi bảng `ops_dead_letter_events` (không dừng luồng).
   3. Bản ghi hợp lệ -> làm sạch text (HTML, title lộ số sao chữ/số/ký tự, title
@@ -12,8 +12,8 @@ Step 5: Kafka KRaft Cleaning Consumer & Idempotent PostgreSQL Sink
      `review_id = SHA-256(user_id|asin|raw_timestamp_ms)`, dedupe thêm theo
      `(user_id, text chuẩn hóa, review_date)` khi cùng nội dung đăng trên nhiều listing.
   4. Đẩy bản ghi sạch sang `reviews.cleaned.v1` và batch upsert idempotent
-     vào `fact_cleaned_reviews` (`ON CONFLICT (review_id) DO UPDATE`).
-  5. Anker + taxonomy v2 → Silver clean (`de_lakehouse.silver_reviews_clean` +
+     vào `silver_fact_cleaned_reviews` (`ON CONFLICT (review_id) DO UPDATE`).
+  5. Anker + taxonomy v2 → Silver clean (`public.silver_reviews_clean` +
      `silver.anker.reviews.clean.v1`); có text → `absa.requests.*.v1` (chờ AI).
      AI chưa chạy vẫn giữ ở Silver clean; ABSA vào Silver #2 khi có result.
   6. Chỉ commit Kafka offset SAU KHI PostgreSQL commit thành công (manual commit).
@@ -110,13 +110,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def load_products_cache(conn: Any) -> Dict[str, Dict[str, Any]]:
-    """Nạp bảng `dim_products` vào RAM để join nhanh O(1) khi làm sạch luồng review."""
+    """Nạp bảng `de_lakehouse.bronze_dim_products` vào RAM để join nhanh O(1) khi làm sạch luồng review."""
     cache: Dict[str, Dict[str, Any]] = {}
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT parent_asin, brand_normalized, is_official_store, product_category, category_id
-            FROM dim_products
+            FROM de_lakehouse.bronze_dim_products
             """
         )
         for parent_asin, brand_norm, is_official, prod_cat, category_id in cur.fetchall():
@@ -254,12 +254,12 @@ def validate_and_clean_message(
             rec,
         )
 
-    # 5. Kiểm tra khóa ngoại parent_asin trong dim_products
+    # 5. Kiểm tra khóa ngoại parent_asin trong de_lakehouse.bronze_dim_products
     prod_meta = products_cache.get(parent_asin)
     if prod_meta is None:
         return None, _make_dlq(
             "ERR_ORPHAN_PARENT_ASIN",
-            f"parent_asin='{parent_asin}' không tồn tại trong bảng dim_products.",
+            f"parent_asin='{parent_asin}' không tồn tại trong bảng de_lakehouse.bronze_dim_products.",
             rec,
         )
 
@@ -354,7 +354,7 @@ def collapse_cross_listing_buffer(
                 SELECT review_id, cross_listing_key,
                        verified_purchase, is_empty_text, text_char_length,
                        helpful_vote, ingest_timestamp
-                FROM fact_cleaned_reviews
+                FROM silver_fact_cleaned_reviews
                 WHERE is_test = FALSE
                   AND cross_listing_key = ANY(%s)
                 """,
@@ -380,7 +380,7 @@ def collapse_cross_listing_buffer(
                     dropped += 1
             if delete_ids:
                 cur.execute(
-                    "DELETE FROM fact_cleaned_reviews WHERE review_id = ANY(%s)",
+                    "DELETE FROM silver_fact_cleaned_reviews WHERE review_id = ANY(%s)",
                     (delete_ids,),
                 )
 
@@ -388,6 +388,76 @@ def collapse_cross_listing_buffer(
     for row in keyed.values():
         merged[row["review_id"]] = row
     return merged, dropped
+
+
+SILVER_CLEAN_COLUMNS = (
+    "review_key", "event_id", "product_key", "parent_asin", "asin",
+    "brand_normalized", "category_id", "raw_product_category", "product_title",
+    "rating", "review_title_clean", "review_text_clean", "full_text_for_nlp",
+    "content_hash", "has_text", "review_created_at", "fetched_at", "batch_id", "ingest_mode",
+)
+SILVER_FILTERED_COLUMNS = (
+    "review_key", "event_id", "product_key", "parent_asin", "brand_normalized",
+    "raw_product_category", "product_title", "filter_reason", "is_test", "batch_id",
+)
+
+
+def filtered_record(r: Dict[str, Any], reason: str = "non_anker_or_out_of_scope") -> Dict[str, Any]:
+    """Dòng public.silver_reviews_filtered từ 1 cleaned record (consumer hoặc Spark)."""
+    return {
+        "review_key": r["review_id"],
+        "event_id": r.get("event_id"),
+        "product_key": f"amazon:{r['parent_asin']}" if r.get("parent_asin") else None,
+        "parent_asin": r.get("parent_asin"),
+        "brand_normalized": r.get("brand_normalized"),
+        "raw_product_category": r.get("product_category"),
+        "product_title": r.get("product_title"),
+        "filter_reason": reason,
+        "is_test": bool(r.get("is_test", False)),
+        "batch_id": r.get("batch_id"),
+    }
+
+
+def upsert_silver_tables(cur: Any, silver_rows: List[Dict[str, Any]], filtered_rows: List[Dict[str, Any]]) -> None:
+    """Upsert Silver clean/filtered (idempotent theo review_key). Dùng chung cho cleaning_consumer và Spark Job 1."""
+    if silver_rows:
+        execute_values(
+            cur,
+            f"""
+            INSERT INTO public.silver_reviews_clean ({", ".join(SILVER_CLEAN_COLUMNS)})
+            VALUES %s
+            ON CONFLICT (review_key) DO UPDATE SET
+                event_id = EXCLUDED.event_id,
+                category_id = EXCLUDED.category_id,
+                raw_product_category = EXCLUDED.raw_product_category,
+                product_title = EXCLUDED.product_title,
+                review_title_clean = EXCLUDED.review_title_clean,
+                review_text_clean = EXCLUDED.review_text_clean,
+                full_text_for_nlp = EXCLUDED.full_text_for_nlp,
+                content_hash = EXCLUDED.content_hash,
+                has_text = EXCLUDED.has_text,
+                fetched_at = EXCLUDED.fetched_at,
+                batch_id = EXCLUDED.batch_id,
+                ingest_mode = EXCLUDED.ingest_mode,
+                processed_at = NOW()
+            """,
+            [tuple(s.get(c) for c in SILVER_CLEAN_COLUMNS) for s in silver_rows],
+            page_size=500,
+        )
+    if filtered_rows:
+        execute_values(
+            cur,
+            f"""
+            INSERT INTO public.silver_reviews_filtered ({", ".join(SILVER_FILTERED_COLUMNS)})
+            VALUES %s
+            ON CONFLICT (review_key) DO UPDATE SET
+                filter_reason = EXCLUDED.filter_reason,
+                product_title = EXCLUDED.product_title,
+                processed_at = NOW()
+            """,
+            [tuple(f.get(c) for c in SILVER_FILTERED_COLUMNS) for f in filtered_rows],
+            page_size=500,
+        )
 
 
 def flush_batch_to_pg_and_kafka(
@@ -405,7 +475,7 @@ def flush_batch_to_pg_and_kafka(
     dlq_count = len(dlq_buffer)
 
     upsert_reviews_sql = """
-        INSERT INTO fact_cleaned_reviews (
+        INSERT INTO silver_fact_cleaned_reviews (
             review_id, event_id, asin, parent_asin, user_id,
             brand_normalized, is_official_store, product_category,
             rating, is_negative_review,
@@ -435,7 +505,7 @@ def flush_batch_to_pg_and_kafka(
         WHERE (
             (EXCLUDED.verified_purchase::int, (NOT EXCLUDED.is_empty_text)::int, EXCLUDED.text_char_length, EXCLUDED.helpful_vote, EXCLUDED.ingest_timestamp)
             >=
-            (fact_cleaned_reviews.verified_purchase::int, (NOT fact_cleaned_reviews.is_empty_text)::int, fact_cleaned_reviews.text_char_length, fact_cleaned_reviews.helpful_vote, fact_cleaned_reviews.ingest_timestamp)
+            (silver_fact_cleaned_reviews.verified_purchase::int, (NOT silver_fact_cleaned_reviews.is_empty_text)::int, silver_fact_cleaned_reviews.text_char_length, silver_fact_cleaned_reviews.helpful_vote, silver_fact_cleaned_reviews.ingest_timestamp)
         );
     """
 
@@ -488,69 +558,7 @@ def flush_batch_to_pg_and_kafka(
                 ]
                 execute_values(cur, insert_dlq_sql, dlq_rows, page_size=500)
 
-            if silver_rows:
-                execute_values(
-                    cur,
-                    """
-                    INSERT INTO de_lakehouse.silver_reviews_clean (
-                        review_key, event_id, product_key, parent_asin, asin,
-                        brand_normalized, category_id, raw_product_category, product_title,
-                        rating, review_title_clean, review_text_clean, full_text_for_nlp,
-                        content_hash, has_text, review_created_at, fetched_at, batch_id, ingest_mode
-                    )
-                    VALUES %s
-                    ON CONFLICT (review_key) DO UPDATE SET
-                        event_id = EXCLUDED.event_id,
-                        category_id = EXCLUDED.category_id,
-                        review_title_clean = EXCLUDED.review_title_clean,
-                        review_text_clean = EXCLUDED.review_text_clean,
-                        full_text_for_nlp = EXCLUDED.full_text_for_nlp,
-                        content_hash = EXCLUDED.content_hash,
-                        has_text = EXCLUDED.has_text,
-                        fetched_at = EXCLUDED.fetched_at,
-                        batch_id = EXCLUDED.batch_id,
-                        ingest_mode = EXCLUDED.ingest_mode,
-                        processed_at = NOW()
-                    """,
-                    [
-                        (
-                            s["review_key"], s["event_id"], s["product_key"], s["parent_asin"], s["asin"],
-                            s["brand_normalized"], s["category_id"], s["raw_product_category"], s["product_title"],
-                            s["rating"], s["review_title_clean"], s["review_text_clean"], s["full_text_for_nlp"],
-                            s["content_hash"], s["has_text"], s["review_created_at"], s["fetched_at"],
-                            s["batch_id"], s["ingest_mode"],
-                        )
-                        for s in silver_rows
-                    ],
-                    page_size=500,
-                )
-
-            if filtered_rows:
-                execute_values(
-                    cur,
-                    """
-                    INSERT INTO de_lakehouse.silver_reviews_filtered (
-                        review_key, event_id, product_key, parent_asin, brand_normalized,
-                        raw_product_category, product_title, filter_reason, is_test, batch_id
-                    )
-                    VALUES %s
-                    ON CONFLICT (review_key) DO UPDATE SET
-                        filter_reason = EXCLUDED.filter_reason,
-                        processed_at = NOW()
-                    """,
-                    [
-                        (
-                            r["review_id"], r.get("event_id"),
-                            f"amazon:{r['parent_asin']}" if r.get("parent_asin") else None,
-                            r.get("parent_asin"), r.get("brand_normalized"),
-                            r.get("product_category"), None,
-                            "non_anker_or_out_of_scope",
-                            False, r.get("batch_id"),
-                        )
-                        for r in filtered_rows
-                    ],
-                    page_size=500,
-                )
+            upsert_silver_tables(cur, silver_rows, [filtered_record(r) for r in filtered_rows])
         return silver_rows
 
     try:
@@ -638,10 +646,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ensure_handoff_schema(conn)
     products_cache = load_products_cache(conn)
     if not products_cache:
-        logger.error("Bảng `dim_products` đang rỗng! Hãy chạy `python src/load_products_meta.py` trước.")
+        logger.error("Bảng `de_lakehouse.bronze_dim_products` đang rỗng! Hãy chạy `python src/load_products_meta.py` trước.")
         conn.close()
         return 1
-    logger.info("Đã nạp cache %d sản phẩm từ `dim_products`.", len(products_cache))
+    logger.info("Đã nạp cache %d sản phẩm từ `de_lakehouse.bronze_dim_products`.", len(products_cache))
 
     consumer = Consumer(
         {

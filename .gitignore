@@ -15,3 +15,7 @@ data/
 *.parquet
 /docs/*
 !/docs/taxonomy_v2.json
+
+# ingestion: log và CSV sinh ra khi chạy load_products_meta / bronze_ingest
+ingestion/logs/
+ingestion/output_csv/

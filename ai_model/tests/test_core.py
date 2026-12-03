@@ -71,13 +71,6 @@ def test_semantic_invalid_output_is_not_retried(taxonomy, review):
     assert len(backend.calls) == 1  # greedy là tất định: gọi lại vô nghĩa
 
 
-def test_malformed_json_with_stop_is_not_retried(taxonomy, review):
-    backend = FakeBackend(done('{"predictions": [{"aspect_id"'))
-    result = make_core(taxonomy, backend).analyze(review)
-    assert result.status is PredictionStatus.invalid_output
-    assert len(backend.calls) == 1
-
-
 def test_length_retries_once_with_larger_budget(taxonomy, review):
     backend = FakeBackend(
         done('{"predictions": [', "length"), done(model_json(("charging_speed", "positive", "Sạc nhanh")))
@@ -155,3 +148,21 @@ def test_core_has_no_runtime_kafka_or_database_dependency():
                 names = [node.module]
             for name in names:
                 assert name.split(".")[0] not in FORBIDDEN_IMPORTS, f"{path.name} import {name}"
+
+
+def test_malformed_json_is_retried_once_then_succeeds(taxonomy, review):
+    good = model_json(("charging_speed", "positive", "Sạc nhanh"))
+    backend = FakeBackend(done('{"predictions": [{"aspect_id": "charging_speed", "sentiment": "posi'), done(good))
+    result = make_core(taxonomy, backend).analyze(review)
+    assert result.status is PredictionStatus.ok and len(backend.calls) == 2
+
+
+def test_malformed_json_twice_stays_invalid_and_other_errors_are_not_retried(taxonomy, review):
+    broken = done('{"predictions": [')
+    backend = FakeBackend(broken, broken)
+    result = make_core(taxonomy, backend).analyze(review)
+    assert result.status is PredictionStatus.invalid_output and result.error_message.startswith("malformed_json")
+    assert len(backend.calls) == 2  # 1 lần + 1 lần gọi lại
+    backend = FakeBackend(done(model_json(("not_an_aspect", "positive", "Sạc nhanh"))))
+    result = make_core(taxonomy, backend).analyze(review)
+    assert result.status is PredictionStatus.invalid_output and len(backend.calls) == 1

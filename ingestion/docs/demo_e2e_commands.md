@@ -39,7 +39,7 @@
 
 ---
 
-### Bước 2 — Nạp & chuẩn hóa bảng Master `dim_products` (Idempotent Upsert)
+### Bước 2 — Nạp & chuẩn hóa bảng Master `de_lakehouse.bronze_dim_products` (Idempotent Upsert)
 Chạy ở **Terminal 1**:
 ```powershell
 python src/load_products_meta.py
@@ -96,7 +96,7 @@ python src/benchmark_and_fault_test.py --stress-count 5000 --auto-consumer
   - `11/11` bản ghi lỗi nặng vào `ops_dead_letter_events` + `pipeline.dlq.v1`
   - `3` bản ghi trùng khóa gộp còn `1` dòng thắng theo tie-breaking
   - Gỡ sạch HTML (`<br />`, `&#34;`) & fallback `title` khi `text=""`
-  - `0` dòng test lọt vào View production `vw_prod_cleaned_reviews`
+  - `0` dòng test lọt vào View production `silver_vw_prod_cleaned_reviews`
   - Đo được throughput (~2.400+ rows/s) và độ trễ `P50 / P95 / P99`
 - Tự cập nhật báo cáo tại `reports/ingestion_benchmark_report.md`.
 
@@ -130,7 +130,7 @@ python data_engineer/src/bronze_silver_kafka_pg.py `
    SELECT category_id,
           COUNT(*) AS prod_reviews,
           SUM(CASE WHEN is_negative_review THEN 1 ELSE 0 END) AS negative_reviews
-   FROM vw_prod_cleaned_reviews
+   FROM silver_vw_prod_cleaned_reviews
    GROUP BY category_id
    ORDER BY prod_reviews DESC;
    "
@@ -163,7 +163,7 @@ python data_engineer/src/bronze_silver_kafka_pg.py `
 ### 1. Xóa sạch dữ liệu Test (`is_test = TRUE`) sau khi demo xong (giữ nguyên dữ liệu Production)
 ```powershell
 docker exec -it bigdata-postgres psql -U bigdata_user -d amazon_reviews_db -c "
-DELETE FROM fact_cleaned_reviews WHERE is_test = TRUE AND batch_id LIKE 'test_%';
+DELETE FROM silver_fact_cleaned_reviews WHERE is_test = TRUE AND batch_id LIKE 'test_%';
 DELETE FROM ops_dead_letter_events WHERE is_test = TRUE;
 "
 ```

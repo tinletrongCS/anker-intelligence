@@ -80,14 +80,14 @@ Bản ghi đẩy vào topic raw giữ nguyên cấu trúc từ `raw_reviews_samp
 | `helpful_vote` | `integer` | NULLABLE | Số lượt bình chọn hữu ích (mặc định `0` nếu null). |
 | `verified_purchase` | `boolean` | NULLABLE | Đánh dấu đã mua hàng xác thực trên Amazon. |
 
-### 2.2 Cleaned Review Schema (Đầu ra Kafka `reviews.cleaned.v1` & PostgreSQL `fact_cleaned_reviews`)
+### 2.2 Cleaned Review Schema (Đầu ra Kafka `reviews.cleaned.v1` & PostgreSQL `silver_fact_cleaned_reviews`)
 
 | Tên trường | Kiểu chuẩn (PG / JSON) | Bắt buộc | Quy tắc chuẩn hóa & Ý nghĩa nghiệp vụ |
 |---|---|---|---|
 | `review_id` | `VARCHAR(64)` / `string` | **NOT NULL (PK)** | Khóa định danh tất định: `SHA-256(user_id + "\|" + asin + "\|" + raw_timestamp_ms)`. Đảm bảo **idempotency** tuyệt đối. |
 | `event_id` | `UUID` / `string` | **NOT NULL** | Lưu vết `event_id` mới nhất đã cập nhật bản ghi này. |
 | `asin` | `VARCHAR(20)` / `string` | **NOT NULL** | Trim + uppercase (`B07WYCJLS7`). |
-| `parent_asin` | `VARCHAR(20)` / `string` | **NOT NULL (FK)** | Trim + uppercase; nối với bảng `dim_products`. |
+| `parent_asin` | `VARCHAR(20)` / `string` | **NOT NULL (FK)** | Trim + uppercase; nối với bảng `de_lakehouse.bronze_dim_products`. |
 | `user_id` | `VARCHAR(64)` / `string` | **NOT NULL** | Trim; giữ nguyên định danh gốc. |
 | `brand_normalized` | `VARCHAR(32)` / `string` | **NOT NULL** | Chuẩn hóa về đúng 5 giá trị: `Anker`, `Baseus`, `UGREEN`, `Logitech`, `SoundPEATS` (hoặc `OTHER_THIRD_PARTY` nếu giữ phụ kiện bên thứ 3). |
 | `raw_store` | `VARCHAR(128)` / `string` | NULLABLE | Giá trị `store` gốc từ metadata (để đối chiếu kiểm toán). |
@@ -113,7 +113,7 @@ Bản ghi đẩy vào topic raw giữ nguyên cấu trúc từ `raw_reviews_samp
 | `batch_id` | `VARCHAR(64)` / `string` | **NOT NULL** | Mã lô chạy (`prod_...` hoặc `test_...`). |
 | `is_test` | `BOOLEAN` / `boolean` | **NOT NULL** | `FALSE` mặc định; `TRUE` cho dữ liệu test lỗi / đo trễ. |
 
-### 2.3 Product Metadata Reference (`dim_products`)
+### 2.3 Product Metadata Reference (`de_lakehouse.bronze_dim_products`)
 - Lưu 895 sản phẩm từ `filtered_products_meta.jsonl`: `parent_asin` (PK), `title`, `raw_store`, `brand_normalized`, `is_official_store`, `product_category`, `categories` (`JSONB`), `price` (`NUMERIC(10,2)` **NULLABLE** vì 61.34% null), `has_price` (`BOOLEAN`), `average_rating` (`NUMERIC(3,2)`), `rating_number` (`INTEGER`), `extracted_at` (`TIMESTAMPTZ`).
 
 ---
@@ -146,16 +146,16 @@ Bản ghi đẩy vào topic raw giữ nguyên cấu trúc từ `raw_reviews_samp
 | `price` bị `null` trong Metadata | 549/895 SP (`61.34%`) | **Không drop sản phẩm**, giữ `price = NULL` và gắn `has_price = FALSE`. | Soft Flag |
 | `store` bên thứ 3 (`Hermitshell`, `khanka`, `co2CREA`, `GWCASE`, `TNSO`...) | ~65+ SP / ~1.3k+ reviews từng bị gắn nhầm Anker | **Chỉ tin `store`** (Anker/ROAV/Soundcore); title kiểu *"Compatible with Anker"* → `OTHER_THIRD_PARTY`, `is_official_store=FALSE`. View bàn giao chỉ giữ Anker official + 5 `category_id` taxonomy v2. | Soft Flag / Filter |
 | Bucket cũ `FAST_CHARGER` lẫn wireless + cable | ~26k wireless + ~10k cable | Gán `category_id` ∈ {`wired_charger`,`wireless_charger`,`power_bank`,`cable`,`phone_case`}; xuất `output_csv/parent_asin_category_map.csv` để DE không tự đoán. | Transform |
-| `parent_asin` không tồn tại trong `dim_products` | 0 trên 200k raw, có thể xảy ra khi test lỗi | Đẩy sang **DLQ** với mã `ERR_ORPHAN_PARENT_ASIN` để không vi phạm Foreign Key PostgreSQL. | Hard Reject |
+| `parent_asin` không tồn tại trong `de_lakehouse.bronze_dim_products` | 0 trên 200k raw, có thể xảy ra khi test lỗi | Đẩy sang **DLQ** với mã `ERR_ORPHAN_PARENT_ASIN` để không vi phạm Foreign Key PostgreSQL. | Hard Reject |
 
 ### 3.3 Cơ chế Quarantine / Dead-Letter (Không làm gián đoạn luồng chính)
-Bất kỳ message nào vi phạm luật **Hard Reject** sẽ **không** làm crash consumer và **không** được ghi vào `fact_cleaned_reviews`. Thay vào đó, Cleaning Service:
+Bất kỳ message nào vi phạm luật **Hard Reject** sẽ **không** làm crash consumer và **không** được ghi vào `silver_fact_cleaned_reviews`. Thay vào đó, Cleaning Service:
 1. Bọc nguyên payload gốc vào **DLQ Envelope** kèm mã lỗi chuẩn hóa:
    - `ERR_JSON_PARSE`: Message không phải JSON hợp lệ.
    - `ERR_MISSING_REQUIRED_FIELD`: Thiếu 1 trong các trường bắt buộc (`event_id`, `user_id`, `asin`, `parent_asin`, `rating`, `timestamp`).
    - `ERR_INVALID_RATING`: `rating` sai kiểu hoặc ngoài `[1, 5]`.
    - `ERR_INVALID_TIMESTAMP`: `timestamp` sai kiểu hoặc ngoài khoảng thời gian hợp lệ.
-   - `ERR_ORPHAN_PARENT_ASIN`: `parent_asin` không khớp bảng `dim_products`.
+   - `ERR_ORPHAN_PARENT_ASIN`: `parent_asin` không khớp bảng `de_lakehouse.bronze_dim_products`.
    - `ERR_DB_WRITE_FAILED`: Lỗi ghi PostgreSQL sau khi đã hết số lần retry (mặc định 3 lần với exponential backoff).
 2. Đẩy sự kiện lỗi vào Kafka topic `pipeline.dlq.v1` (và ghi log structured JSON + tùy chọn ghi bảng `ops_dead_letter_events` trong PostgreSQL).
 3. Commit offset của Kafka consumer để luồng chính tiếp tục xử lý không bị tắc nghẽn (*non-blocking pipeline*).
@@ -198,7 +198,7 @@ Bất kỳ message nào vi phạm luật **Hard Reject** sẽ **không** làm cr
 
 ```sql
 -- 1. Bảng Master sản phẩm (từ filtered_products_meta.jsonl)
-CREATE TABLE IF NOT EXISTS dim_products (
+CREATE TABLE IF NOT EXISTS de_lakehouse.bronze_dim_products (
     parent_asin        VARCHAR(20) PRIMARY KEY,
     title              TEXT NOT NULL,
     raw_store          VARCHAR(128),
@@ -215,11 +215,11 @@ CREATE TABLE IF NOT EXISTS dim_products (
 );
 
 -- 2. Bảng Review sạch (Core Silver Table — đảm bảo Idempotency qua PK & Unique Key)
-CREATE TABLE IF NOT EXISTS fact_cleaned_reviews (
+CREATE TABLE IF NOT EXISTS silver_fact_cleaned_reviews (
     review_id            VARCHAR(64) PRIMARY KEY,       -- SHA-256(user_id|asin|raw_timestamp_ms)
     event_id             UUID NOT NULL,
     asin                 VARCHAR(20) NOT NULL,
-    parent_asin          VARCHAR(20) NOT NULL REFERENCES dim_products(parent_asin),
+    parent_asin          VARCHAR(20) NOT NULL REFERENCES de_lakehouse.bronze_dim_products(parent_asin),
     user_id              VARCHAR(64) NOT NULL,
     brand_normalized     VARCHAR(32) NOT NULL,
     is_official_store    BOOLEAN NOT NULL DEFAULT TRUE,
@@ -248,21 +248,21 @@ CREATE TABLE IF NOT EXISTS fact_cleaned_reviews (
 );
 
 CREATE INDEX IF NOT EXISTS idx_reviews_prod_time
-    ON fact_cleaned_reviews (parent_asin, review_timestamp_utc)
+    ON silver_fact_cleaned_reviews (parent_asin, review_timestamp_utc)
     WHERE is_test = FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_reviews_brand_cat_time
-    ON fact_cleaned_reviews (brand_normalized, product_category, review_date)
+    ON silver_fact_cleaned_reviews (brand_normalized, product_category, review_date)
     WHERE is_test = FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_reviews_batch_test
-    ON fact_cleaned_reviews (is_test, batch_id);
+    ON silver_fact_cleaned_reviews (is_test, batch_id);
 
 -- 3. View sản xuất (Production View) — Nhóm Model & BI chỉ đọc từ View này
 -- Tự động loại bỏ dữ liệu test (is_test = TRUE) và phụ kiện bên thứ 3 (is_official_store = FALSE)
-CREATE OR REPLACE VIEW vw_prod_cleaned_reviews AS
+CREATE OR REPLACE VIEW silver_vw_prod_cleaned_reviews AS
 SELECT *
-FROM fact_cleaned_reviews
+FROM silver_fact_cleaned_reviews
 WHERE is_test = FALSE
   AND is_official_store = TRUE;
 
@@ -283,16 +283,16 @@ CREATE TABLE IF NOT EXISTS ops_dead_letter_events (
 ```
 
 ### 4.3 Điểm nối (Integration Contract) với Bảng Kết quả Model & Cảnh báo sớm
-Để nhóm Model/Analytics ghi kết quả vào PostgreSQL mà không sửa cấu trúc bảng `fact_cleaned_reviews`, đề xuất 2 điểm nối chuẩn:
+Để nhóm Model/Analytics ghi kết quả vào PostgreSQL mà không sửa cấu trúc bảng `silver_fact_cleaned_reviews`, đề xuất 2 điểm nối chuẩn:
 1. **Kết quả phân tích cấp độ Review** (ví dụ bảng `model_review_nlp_results`):
-   - Khóa nối: `review_id VARCHAR(64) REFERENCES fact_cleaned_reviews(review_id)`.
+   - Khóa nối: `review_id VARCHAR(64) REFERENCES silver_fact_cleaned_reviews(review_id)`.
    - Các cột dự kiến của team Model: `sentiment_label`, `sentiment_score`, `issue_category` (quá nhiệt, sạc chậm, đứt cáp, lỗi cổng, chai pin...), `model_version`, `scored_at`.
 2. **Kết quả cảnh báo sớm cấp độ Sản phẩm / Thời gian** (ví dụ bảng `model_early_warning_alerts`):
-   - Khóa nối: `parent_asin VARCHAR(20) REFERENCES dim_products(parent_asin)` + cửa sổ thời gian `(window_start_date, window_end_date)`.
+   - Khóa nối: `parent_asin VARCHAR(20) REFERENCES de_lakehouse.bronze_dim_products(parent_asin)` + cửa sổ thời gian `(window_start_date, window_end_date)`.
    - Các cột dự kiến: `negative_rate`, `baseline_rate`, `anomaly_score` (Z-score/EWMA), `severity_level` (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`), `top_issue_keywords`, `alert_created_at`.
 
 ### 4.4 Đảm bảo Idempotency khi chạy lại (Replay) hoặc Test lỗi
-Mọi lệnh ghi vào PostgreSQL đều sử dụng `INSERT INTO fact_cleaned_reviews (...) VALUES (...) ON CONFLICT (review_id) DO UPDATE SET ...` (áp dụng đúng luật tie-breaking ở Mục 3.1) hoặc `ON CONFLICT (review_id) DO NOTHING`. Nhờ đó, dù Kafka consumer bị kill đột ngột rồi replay lại offset (at-least-once delivery), số lượng bản ghi sạch trong DB vẫn **không bao giờ bị nhân đôi**.
+Mọi lệnh ghi vào PostgreSQL đều sử dụng `INSERT INTO silver_fact_cleaned_reviews (...) VALUES (...) ON CONFLICT (review_id) DO UPDATE SET ...` (áp dụng đúng luật tie-breaking ở Mục 3.1) hoặc `ON CONFLICT (review_id) DO NOTHING`. Nhờ đó, dù Kafka consumer bị kill đột ngột rồi replay lại offset (at-least-once delivery), số lượng bản ghi sạch trong DB vẫn **không bao giờ bị nhân đôi**.
 
 ---
 
@@ -307,7 +307,7 @@ Mọi lệnh ghi vào PostgreSQL đều sử dụng `INSERT INTO fact_cleaned_re
      - Test lỗi dữ liệu / lỗi hệ thống: `test_fault_<case>_YYYYMMDD_HHMMSS` (vd: `test_fault_bad_rating_20261120_150000`)
      - Test tải & đo độ trễ: `test_perf_<rate>rps_YYYYMMDD_HHMMSS` (vd: `test_perf_1000rps_20261120_153000`)
 2. **Cách ly truy vấn cho Downstream:**
-   - Nhóm Model & Dashboard **bắt buộc** đọc qua View `vw_prod_cleaned_reviews` (hoặc luôn có điều kiện `WHERE is_test = FALSE`).
+   - Nhóm Model & Dashboard **bắt buộc** đọc qua View `silver_vw_prod_cleaned_reviews` (hoặc luôn có điều kiện `WHERE is_test = FALSE`).
    - Partial Index `WHERE is_test = FALSE` giúp truy vấn production không bị chậm dù bảng có chứa dữ liệu test.
 3. **Công thức đo độ trễ Ingestion (End-to-End Latency Metrics):**
    - `cleaning_latency_ms = EXTRACT(EPOCH FROM (cleaned_timestamp - ingest_timestamp)) * 1000`
@@ -316,7 +316,7 @@ Mọi lệnh ghi vào PostgreSQL đều sử dụng `INSERT INTO fact_cleaned_re
 4. **Quy trình dọn dẹp sau khi test (Post-Test Cleanup):**
    - Sau khi xuất xong báo cáo benchmark/test lỗi, có thể dọn sạch DB bằng 1 câu lệnh an toàn:
      ```sql
-     DELETE FROM fact_cleaned_reviews WHERE is_test = TRUE AND batch_id LIKE 'test_%';
+     DELETE FROM silver_fact_cleaned_reviews WHERE is_test = TRUE AND batch_id LIKE 'test_%';
      DELETE FROM ops_dead_letter_events WHERE is_test = TRUE AND batch_id LIKE 'test_%';
      ```
 
@@ -328,9 +328,9 @@ Bản Data Contract **v1.0** đã chốt thống nhất theo **Phương án A (H
 
 | # | Hạng mục | Quyết định đã chốt (v1.0) |
 |---:|---|---|
-| 1 | **43 bản ghi `text` rỗng (`0.02%`)** | **Giữ lại** trong `fact_cleaned_reviews`, gắn `is_empty_text = TRUE` và fallback `full_text_for_nlp = review_title_clean`. |
+| 1 | **43 bản ghi `text` rỗng (`0.02%`)** | **Giữ lại** trong `silver_fact_cleaned_reviews`, gắn `is_empty_text = TRUE` và fallback `full_text_for_nlp = review_title_clean`. |
 | 2 | **Ngưỡng review tiêu cực (`is_negative_review`)** | **1–3 sao (`rating <= 3`)** (`30.039` reviews = `15.02%`) để không bỏ sót phản ánh lỗi kỹ thuật ở mức 3 sao. |
-| 3 | **Nhiễu phụ kiện bên thứ 3 (`Hermitshell`, `khanka`...)** | **Giữ lại** trong `fact_cleaned_reviews` kèm cờ `is_official_store = FALSE` để bảo toàn audit; tự động lọc `is_official_store = TRUE` trong View `vw_prod_cleaned_reviews`. |
-| 4 | **Tên bảng & khóa nối với Model** | `dim_products` (`PK: parent_asin`), `fact_cleaned_reviews` (`PK: review_id = SHA-256(user_id\|asin\|raw_timestamp_ms)`), `vw_prod_cleaned_reviews`. |
-| 5 | **Cô lập dữ liệu Test lỗi & Đo độ trễ** | Dùng **chung topic/bảng** kết hợp `is_test = TRUE` + tiền tố `batch_id = test_...` + View `vw_prod_cleaned_reviews` (`WHERE is_test = FALSE AND is_official_store = TRUE`). |
+| 3 | **Nhiễu phụ kiện bên thứ 3 (`Hermitshell`, `khanka`...)** | **Giữ lại** trong `silver_fact_cleaned_reviews` kèm cờ `is_official_store = FALSE` để bảo toàn audit; tự động lọc `is_official_store = TRUE` trong View `silver_vw_prod_cleaned_reviews`. |
+| 4 | **Tên bảng & khóa nối với Model** | `de_lakehouse.bronze_dim_products` (`PK: parent_asin`), `silver_fact_cleaned_reviews` (`PK: review_id = SHA-256(user_id\|asin\|raw_timestamp_ms)`), `silver_vw_prod_cleaned_reviews`. |
+| 5 | **Cô lập dữ liệu Test lỗi & Đo độ trễ** | Dùng **chung topic/bảng** kết hợp `is_test = TRUE` + tiền tố `batch_id = test_...` + View `silver_vw_prod_cleaned_reviews` (`WHERE is_test = FALSE AND is_official_store = TRUE`). |
 | 6 | **Lưu trữ Dead-Letter (DLQ)** | **Dùng cả hai:** Đẩy ra Kafka topic `pipeline.dlq.v1` đồng thời ghi vào bảng `ops_dead_letter_events` trong PostgreSQL để phục vụ truy vấn/báo cáo kiểm thử lỗi. |

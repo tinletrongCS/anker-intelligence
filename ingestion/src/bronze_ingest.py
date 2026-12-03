@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """
-Script 1 — Nạp dữ liệu lên BRONZE (Kafka topic `reviews.raw.v1`)
-================================================================
-Bronze của pipeline = topic raw trên Kafka: review thô được bọc metadata
-(event_id, ingest_timestamp, batch_id, is_test) rồi đẩy vào `reviews.raw.v1`,
-chưa làm sạch gì cả. Script này là entrypoint chính thức cho tầng Bronze,
-gọi lại `kafka_producer.py` (giữ nguyên logic cũ, không sửa).
+Script 1 — Nạp dữ liệu lên BRONZE
+=================================
+Bronze = dữ liệu thô, chưa làm sạch gì:
+  - Kafka `reviews.raw.v1`: review gốc + metadata (event_id, ingest_timestamp, batch_id, is_test)
+  - Postgres `de_lakehouse.bronze_raw_reviews`: cùng review gốc (payload JSONB), ghi cùng lúc với Kafka
+    (tắt bằng --no-bronze-pg). raw_hash = sha256(nguyên dòng gốc), giống bản R2 trên Neon -> đẩy lại không
+    nhân bản. Chỉ ghi review của sản phẩm có trong bronze_dim_products (trên Neon: 561 sản phẩm Anker).
+    DB đích: --bronze-dsn / env BRONZE_DSN (vd. Neon); mặc định Postgres local.
+
+Trạng thái 03/12/2026: Bronze trên Neon chỉ có BACKFILL (165.525 review, tới 22/08/2021).
+15% replay (26.303 review Anker) chỉ được ghi khi chạy demo streaming:
+       BRONZE_DSN=<neon> python src/bronze_ingest.py --mode replay --batch-size 500 --interval-sec 15
+  - `de_lakehouse.bronze_dim_products`: danh mục sản phẩm, nạp riêng bằng load_products_meta.py.
+Script này là entrypoint chính thức cho tầng Bronze, gọi lại `kafka_producer.py`.
 
 Hai kịch bản chạy:
   1) Lịch sử (backfill): 85% review cũ nhất -> nạp 1 lần làm baseline.

@@ -7,3 +7,6 @@ externals/
 eval/runs/
 eval/data/
 outputs/
+
+# run_bulk_offline.py: requests/results của backfill ABSA (dữ liệu lớn, không commit)
+tmp_offline/

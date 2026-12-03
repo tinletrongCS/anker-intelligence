@@ -3,8 +3,30 @@
 -- PostgreSQL Schema Initialization (Data Contract v1.0)
 -- =============================================================================
 
--- 1. Bảng Master sản phẩm (từ data/raw/filtered_products_meta.jsonl)
-CREATE TABLE IF NOT EXISTS dim_products (
+-- Quy ước tên: bronze_* (schema de_lakehouse, chỉ dữ liệu thô + danh mục sản phẩm),
+-- silver_* (schema public, dữ liệu đã làm sạch). gold_* nằm trên Neon do R2 sync, không tạo ở đây.
+CREATE SCHEMA IF NOT EXISTS de_lakehouse;
+
+-- 0. Bronze raw: review gốc đúng như file nguồn, do bronze_ingest.py ghi cùng lúc đẩy Kafka reviews.raw.v1
+CREATE TABLE IF NOT EXISTS de_lakehouse.bronze_raw_reviews (
+    raw_hash             CHAR(64) PRIMARY KEY,          -- sha256(payload chuẩn hóa): đẩy lại không nhân bản
+    event_id             UUID NOT NULL,
+    parent_asin          TEXT,
+    asin                 TEXT,
+    user_id              TEXT,
+    review_timestamp_ms  BIGINT,
+    batch_id             TEXT NOT NULL,
+    is_test              BOOLEAN NOT NULL DEFAULT FALSE,
+    ingest_timestamp     TIMESTAMPTZ NOT NULL,
+    source_topic         TEXT NOT NULL,
+    payload              JSONB NOT NULL,
+    loaded_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_bronze_raw_batch ON de_lakehouse.bronze_raw_reviews (batch_id);
+CREATE INDEX IF NOT EXISTS idx_bronze_raw_parent ON de_lakehouse.bronze_raw_reviews (parent_asin);
+
+-- 1. Bronze danh mục sản phẩm (từ data/raw/filtered_products_meta.jsonl)
+CREATE TABLE IF NOT EXISTS de_lakehouse.bronze_dim_products (
     parent_asin        VARCHAR(20) PRIMARY KEY,
     title              TEXT NOT NULL,
     raw_store          VARCHAR(128),
@@ -22,14 +44,14 @@ CREATE TABLE IF NOT EXISTS dim_products (
 );
 
 CREATE INDEX IF NOT EXISTS idx_dim_products_brand_cat
-    ON dim_products (brand_normalized, product_category, is_official_store);
+    ON de_lakehouse.bronze_dim_products (brand_normalized, product_category, is_official_store);
 
--- 2. Bảng Review sạch (Core Silver Table - Idempotent via PK & Unique Key)
-CREATE TABLE IF NOT EXISTS fact_cleaned_reviews (
+-- 2. Silver: bảng review sạch (Core Silver Table - Idempotent via PK & Unique Key)
+CREATE TABLE IF NOT EXISTS silver_fact_cleaned_reviews (
     review_id            VARCHAR(64) PRIMARY KEY,       -- SHA-256(user_id|asin|raw_timestamp_ms)
     event_id             UUID NOT NULL,
     asin                 VARCHAR(20) NOT NULL,
-    parent_asin          VARCHAR(20) NOT NULL REFERENCES dim_products(parent_asin),
+    parent_asin          VARCHAR(20) NOT NULL REFERENCES de_lakehouse.bronze_dim_products(parent_asin),
     user_id              VARCHAR(64) NOT NULL,
     brand_normalized     VARCHAR(32) NOT NULL,
     is_official_store    BOOLEAN NOT NULL DEFAULT TRUE,
@@ -61,29 +83,29 @@ CREATE TABLE IF NOT EXISTS fact_cleaned_reviews (
 
 -- Partial indexes tối ưu cho truy vấn Production (bỏ qua bản ghi test)
 CREATE INDEX IF NOT EXISTS idx_reviews_prod_time
-    ON fact_cleaned_reviews (parent_asin, review_timestamp_utc)
+    ON silver_fact_cleaned_reviews (parent_asin, review_timestamp_utc)
     WHERE is_test = FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_reviews_brand_cat_time
-    ON fact_cleaned_reviews (brand_normalized, product_category, review_date)
+    ON silver_fact_cleaned_reviews (brand_normalized, product_category, review_date)
     WHERE is_test = FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_reviews_negative_prod
-    ON fact_cleaned_reviews (parent_asin, review_date)
+    ON silver_fact_cleaned_reviews (parent_asin, review_date)
     WHERE is_test = FALSE AND is_official_store = TRUE AND is_negative_review = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_reviews_batch_test
-    ON fact_cleaned_reviews (is_test, batch_id);
+    ON silver_fact_cleaned_reviews (is_test, batch_id);
 
 -- Một review nội dung / user / ngày, kể cả khi đăng trên nhiều parent_asin.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_reviews_cross_listing
-    ON fact_cleaned_reviews (cross_listing_key)
+    ON silver_fact_cleaned_reviews (cross_listing_key)
     WHERE cross_listing_key IS NOT NULL AND is_test = FALSE;
 
 -- 3. View bàn giao — Anker official, đúng 5 category_id taxonomy v2,
 -- và bỏ bản trùng (user_id, text, review_date) xuyên listing.
-DROP VIEW IF EXISTS vw_prod_cleaned_reviews;
-CREATE VIEW vw_prod_cleaned_reviews AS
+DROP VIEW IF EXISTS silver_vw_prod_cleaned_reviews;
+CREATE VIEW silver_vw_prod_cleaned_reviews AS
 SELECT
     review_id,
     event_id,
@@ -159,8 +181,8 @@ FROM (
                 r.helpful_vote DESC,
                 r.ingest_timestamp DESC
         ) AS _dedupe_rn
-    FROM fact_cleaned_reviews r
-    JOIN dim_products p ON p.parent_asin = r.parent_asin
+    FROM silver_fact_cleaned_reviews r
+    JOIN de_lakehouse.bronze_dim_products p ON p.parent_asin = r.parent_asin
     WHERE r.is_test = FALSE
       AND p.brand_normalized = 'Anker'
       AND p.is_official_store = TRUE
@@ -207,5 +229,5 @@ SELECT
     ROUND(PERCENTILE_CONT(0.99) WITHIN GROUP (
         ORDER BY EXTRACT(EPOCH FROM (db_written_at - ingest_timestamp)) * 1000
     )::numeric, 2) AS p99_e2e_latency_ms
-FROM fact_cleaned_reviews
+FROM silver_fact_cleaned_reviews
 GROUP BY batch_id, is_test;

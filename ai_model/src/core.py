@@ -35,8 +35,12 @@ class CoreConfig:
     prediction_set_id: str  # version duy nhất worker dùng (model + prompt + taxonomy)
     max_chars: int
     max_tokens: int
-    # finish_reason=length: thử lại ĐÚNG MỘT lần với giới hạn này. Lỗi khác không retry vì output greedy là tất định.
+    # finish_reason=length: thử lại ĐÚNG MỘT lần với giới hạn này.
     length_retry_max_tokens: int
+    # JSON hỏng (malformed_json): gọi lại model tối đa N lần. Greedy về lý thuyết tất định, nhưng vLLM gộp nhiều
+    # request vào một batch nên thỉnh thoảng output bị cắt giữa chuỗi; gọi lại ra JSON đúng (đo 2026-12-03: 2/692
+    # review, chạy lại 3/3 hợp lệ). Lỗi khác (sai taxonomy, ...) lặp lại y hệt nên không retry.
+    malformed_json_retries: int = 1
 
 
 def _utc_now() -> datetime:
@@ -78,19 +82,26 @@ class AbsaCore:
                 predictions=list(predictions),
             )
 
-        try:
-            completion = self.backend.complete(messages, response_format, self.config.max_tokens)
-            if completion.finish_reason == "length" and self.config.length_retry_max_tokens > self.config.max_tokens:
-                completion = self.backend.complete(messages, response_format, self.config.length_retry_max_tokens)
-        except LLMTransientError:
-            raise
-        except (LLMRequestError, LLMResponseError) as exc:
-            return result(PredictionStatus.model_error, error=f"{exc.__class__.__name__}: {exc}")
+        for attempt in range(self.config.malformed_json_retries + 1):
+            try:
+                completion = self.backend.complete(messages, response_format, self.config.max_tokens)
+                if (
+                    completion.finish_reason == "length"
+                    and self.config.length_retry_max_tokens > self.config.max_tokens
+                ):
+                    completion = self.backend.complete(messages, response_format, self.config.length_retry_max_tokens)
+            except LLMTransientError:
+                raise
+            except (LLMRequestError, LLMResponseError) as exc:
+                return result(PredictionStatus.model_error, error=f"{exc.__class__.__name__}: {exc}")
 
-        if completion.finish_reason == "length":
-            return result(PredictionStatus.invalid_output, error="truncated_output: finish_reason=length")
+            if completion.finish_reason == "length":
+                return result(PredictionStatus.invalid_output, error="truncated_output: finish_reason=length")
 
-        outcome = validate_model_output(
-            completion.content, raw_text=review.text, category=review.category_id, taxonomy=self.taxonomy
-        )
-        return result(outcome.status, outcome.predictions, outcome.error_message)
+            outcome = validate_model_output(
+                completion.content, raw_text=review.text, category=review.category_id, taxonomy=self.taxonomy
+            )
+            retryable = (outcome.error_message or "").startswith("malformed_json")
+            if not retryable or attempt == self.config.malformed_json_retries:
+                return result(outcome.status, outcome.predictions, outcome.error_message)
+        raise AssertionError("unreachable")

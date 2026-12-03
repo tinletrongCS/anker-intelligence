@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Step 3: Load & Normalize Product Metadata into PostgreSQL (`dim_products`)
+Step 3: Load & Normalize Product Metadata into PostgreSQL (`de_lakehouse.bronze_dim_products`)
 ==========================================================================
 Đọc file `data/raw/filtered_products_meta.jsonl` (895 sản phẩm), áp dụng luật
 chuẩn hóa của Data Contract v1.0 (`is_official_store`, `product_category`,
-`has_price`) và nạp idempotent (`ON CONFLICT DO UPDATE`) vào bảng `dim_products`.
+`has_price`) và nạp idempotent (`ON CONFLICT DO UPDATE`) vào bảng `de_lakehouse.bronze_dim_products`.
 
 Lệnh chạy mẫu:
     python src/load_products_meta.py --meta-file data/raw/filtered_products_meta.jsonl
@@ -35,7 +35,7 @@ from common_config import (
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Nạp & chuẩn hóa bảng master `dim_products` trong PostgreSQL.",
+        description="Nạp & chuẩn hóa bảng master `de_lakehouse.bronze_dim_products` trong PostgreSQL.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
@@ -163,7 +163,7 @@ def load_and_upsert_products(
     logger.info("Đã ghi %d dòng Anker taxonomy v2 → %s", map_count, map_path)
 
     upsert_sql = """
-        INSERT INTO dim_products (
+        INSERT INTO de_lakehouse.bronze_dim_products (
             parent_asin,
             title,
             raw_store,
@@ -203,10 +203,10 @@ def load_and_upsert_products(
                 execute_values(cur, upsert_sql, rows, page_size=500)
             conn.commit()
     except Exception:  # noqa: BLE001
-        logger.exception("Lỗi khi ghi bảng dim_products vào PostgreSQL.")
+        logger.exception("Lỗi khi ghi bảng de_lakehouse.bronze_dim_products vào PostgreSQL.")
         return 1
 
-    logger.info("Upsert thành công %d sản phẩm vào bảng `dim_products`.", len(rows))
+    logger.info("Upsert thành công %d sản phẩm vào bảng `de_lakehouse.bronze_dim_products`.", len(rows))
     print("\n" + "=" * 70)
     print("DIM_PRODUCTS LOAD SUMMARY (Data Contract v1.0)")
     print("=" * 70)

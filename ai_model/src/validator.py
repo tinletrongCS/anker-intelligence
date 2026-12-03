@@ -4,8 +4,11 @@ Quy tắc (đã được owner duyệt trong AI-IMPL-01):
 - JSON hỏng hoặc sai schema (field thiếu/thừa, sentiment ngoài enum, evidence rỗng) → invalid_output.
 - aspect_id không có trong taxonomy, hoặc không áp dụng cho category → invalid_output (không tự thêm aspect lạ).
 - Trùng aspect cùng sentiment → gộp, giữ evidence grounded đầu tiên.
-- Trùng aspect khác sentiment → invalid_output. KHÔNG tự đổi thành mixed.
-- mixed chỉ hợp lệ khi chính model trả mixed kèm evidence (evidence rỗng đã bị chặn ở schema).
+- Trùng aspect khác sentiment → gộp thành MỘT dòng (owner duyệt 2026-12-03, thay rule AI-IMPL-01 cũ là invalid_output):
+  positive + negative → mixed; bất kỳ + mixed → mixed; neutral + positive/negative → positive/negative.
+  Evidence: dòng grounded đầu tiên. Lý do: review khen chê cùng aspect là đúng định nghĩa mixed (vd. "CSKH trả lời
+  chậm" ... "Update: CSKH rất tốt"), model E1 lại tách thành 2 dòng → trước đây mất trắng cả review.
+- mixed chỉ có khi model trả mixed (kèm evidence) hoặc do gộp ở trên.
 - Evidence được tìm lại trên TEXT GỐC. Không tìm thấy → giữ prediction, evidence_grounded=false (chưa loại bỏ).
 - predictions rỗng → hợp lệ: review không nhắc aspect nào (không phải neutral).
 """
@@ -22,6 +25,7 @@ from .contracts import (
     ModelOutput,
     ModelPrediction,
     PredictionStatus,
+    Sentiment,
 )
 from .preprocess import locate_evidence
 from .taxonomy import Taxonomy
@@ -65,6 +69,16 @@ def _ground(item: ModelPrediction, raw_text: str) -> AspectPrediction:
     )
 
 
+def combine_sentiments(a: Sentiment, b: Sentiment) -> Sentiment:
+    """Sentiment của một aspect khi model trả nó nhiều lần (xem quy tắc ở đầu file)."""
+    if a is b:
+        return a
+    opinions = {a, b} - {Sentiment.neutral}
+    if len(opinions) == 1:  # neutral + có ý kiến -> giữ ý kiến
+        return opinions.pop()
+    return Sentiment.mixed  # positive + negative, hoặc có mixed
+
+
 def validate_model_output(
     content: str, *, raw_text: str, category: CategoryId | str, taxonomy: Taxonomy
 ) -> ValidationOutcome:
@@ -94,11 +108,10 @@ def validate_model_output(
         previous = merged.get(item.aspect_id)
         if previous is None:
             merged[item.aspect_id] = grounded
-        elif previous.sentiment is not grounded.sentiment:
-            return _invalid(
-                "conflicting_sentiment", f"{item.aspect_id}: {previous.sentiment.value} vs {grounded.sentiment.value}"
-            )
-        elif not previous.evidence_grounded and grounded.evidence_grounded:
-            merged[item.aspect_id] = grounded  # cùng sentiment: ưu tiên evidence đã grounded
+            continue
+        keep = grounded if (not previous.evidence_grounded and grounded.evidence_grounded) else previous
+        merged[item.aspect_id] = keep.model_copy(
+            update={"sentiment": combine_sentiments(previous.sentiment, grounded.sentiment)}
+        )
 
     return ValidationOutcome(PredictionStatus.ok, tuple(merged.values()))
