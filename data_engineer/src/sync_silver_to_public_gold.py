@@ -176,22 +176,18 @@ def sync_silver_to_public_operational(
             """
         )
 
-        # 4. Point review.current_revision_id to latest revision
+        # 4. Point review.current_revision_id to the revision matching current Silver text
         cur.execute(
-            """
-            WITH latest_rev AS (
-                SELECT DISTINCT ON (review_id)
-                    review_id,
-                    revision_id
-                FROM public.review_revision
-                ORDER BY review_id, fetched_at DESC, revision_id DESC
-            )
+            f"""
             UPDATE public.review r
-            SET current_revision_id = lr.revision_id,
+            SET current_revision_id = rr.revision_id,
                 updated_at = now()
-            FROM latest_rev lr
-            WHERE r.review_id = lr.review_id
-              AND r.current_revision_id IS DISTINCT FROM lr.revision_id;
+            FROM {silver_table} s
+            JOIN public.review_revision rr
+              ON rr.content_hash = md5(COALESCE(NULLIF(TRIM(s.full_text_for_nlp), ''), NULLIF(TRIM(s.review_text_clean), ''), ''))
+            WHERE r.review_key = s.review_key
+              AND rr.review_id = r.review_id
+              AND r.current_revision_id IS DISTINCT FROM rr.revision_id;
             """
         )
 
