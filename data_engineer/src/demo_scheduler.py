@@ -15,7 +15,9 @@ import sync_silver_to_public_gold as sync_mod
 LOCK_KEY = 987654321
 
 
-def run_once(pg_dsn: str, silver_dsn: str | None, prediction_set_id: str | None, gold_only: bool) -> None:
+def run_once(
+    pg_dsn: str, silver_dsn: str | None, prediction_set_id: str | None, gold_only: bool, mode: str = "replay"
+) -> None:
     with psycopg.connect(pg_dsn) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,))
@@ -27,15 +29,19 @@ def run_once(pg_dsn: str, silver_dsn: str | None, prediction_set_id: str | None,
             if not gold_only:
                 silver_table = sync_mod.SILVER_TABLE
                 if silver_dsn and silver_dsn != pg_dsn:
-                    n_stage = sync_mod.stage_silver_from(silver_dsn, conn)
+                    n_stage = sync_mod.stage_silver_from(silver_dsn, conn, mode == "replay")
                     silver_table = sync_mod.STAGE_TABLE
                     print(f"[STAGE] copied {n_stage:,} Silver rows")
-                n_prod, n_rev = sync_mod.sync_silver_to_public_operational(conn, False, silver_table)
+                n_prod, n_rev = sync_mod.sync_silver_to_public_operational(conn, False, silver_table, mode)
                 if silver_table == sync_mod.STAGE_TABLE:
                     with conn.cursor() as cur:
                         cur.execute(f"DROP TABLE IF EXISTS {sync_mod.STAGE_TABLE}")
                     conn.commit()
-                print(f"[SYNC] dim_product={n_prod:,} | review={n_rev:,}")
+                print(f"[SYNC {mode}] dim_product={n_prod:,} | review={n_rev:,}")
+
+            if mode == "replay" and not gold_only and not sync_mod.gold_is_stale(conn, ps_id):
+                print("[GOLD] Không có review/kết quả AI mới từ lần build trước -> bỏ qua.")
+                return
 
             stats = sync_mod.build_and_publish_gold(conn, ps_id)
             print(
@@ -56,20 +62,27 @@ def main() -> None:
     p.add_argument("--interval", type=int, default=30, help="Thời gian nghỉ (giây) SAU KHI xong mỗi lượt.")
     p.add_argument("--cycles", type=int, default=0, help="0 = chạy liên tục; >0 = chạy số lượt cố định.")
     p.add_argument("--gold-only", action="store_true")
+    p.add_argument(
+        "--mode",
+        choices=sync_mod.SYNC_MODES,
+        default="replay",
+        help="replay (mặc định): chỉ đồng bộ review live/replay mới, bỏ qua Gold khi không có gì mới. "
+        "backfill: đồng bộ toàn bộ Silver như sync_silver_to_public_gold.py.",
+    )
     args = p.parse_args()
 
     if not args.pg_dsn:
         sys.exit("Thiếu --pg-dsn hoặc biến môi trường DATABASE_URL.")
 
     cycle = 0
-    print(f"[SCHEDULER] Khởi động (nghỉ {args.interval}s giữa các lượt, cycles={'∞' if args.cycles == 0 else args.cycles}).")
+    print(f"[SCHEDULER] Khởi động (mode={args.mode}, nghỉ {args.interval}s giữa các lượt, cycles={'∞' if args.cycles == 0 else args.cycles}).")
     try:
         while args.cycles == 0 or cycle < args.cycles:
             cycle += 1
             t0 = time.time()
             print(f"\n[SCHEDULER #{cycle} | {datetime.now().strftime('%H:%M:%S')}] Bắt đầu...")
             try:
-                run_once(args.pg_dsn, args.silver_dsn, args.prediction_set_id, args.gold_only)
+                run_once(args.pg_dsn, args.silver_dsn, args.prediction_set_id, args.gold_only, args.mode)
                 print(f"[SCHEDULER #{cycle}] Hoàn tất trong {time.time() - t0:.1f}s.")
             except Exception as exc:
                 print(f"[SCHEDULER #{cycle}] LỖI sau {time.time() - t0:.1f}s: {exc}")

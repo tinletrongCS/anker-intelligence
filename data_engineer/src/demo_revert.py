@@ -72,11 +72,17 @@ def cmd_seed_test(dsn: str, batch_id: str) -> None:
                 raw_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
                 cur.execute(
                     """
-                    INSERT INTO de_lakehouse.bronze_raw_reviews (raw_hash, event_id, payload, batch_id, ingest_timestamp)
-                    VALUES (%s, %s, %s::jsonb, %s, %s)
+                    INSERT INTO de_lakehouse.bronze_raw_reviews (
+                        raw_hash, event_id, parent_asin, asin, review_timestamp_ms, payload, batch_id,
+                        ingest_timestamp, source_topic
+                    )
+                    VALUES (%s, %s, 'B07THHQMHM', 'B07THHQMHM', %s, %s::jsonb, %s, %s, 'reviews.raw.v1')
                     ON CONFLICT (raw_hash) DO NOTHING
                     """,
-                    (raw_hash, str(uuid.uuid5(uuid.NAMESPACE_DNS, rkey)), payload, batch_id, now_utc),
+                    (
+                        raw_hash, str(uuid.uuid5(uuid.NAMESPACE_DNS, rkey)), int(review_ts.timestamp() * 1000),
+                        payload, batch_id, now_utc,
+                    ),
                 )
 
                 full_text = f"{title}. {body}"
@@ -102,7 +108,16 @@ def cmd_seed_test(dsn: str, batch_id: str) -> None:
     print(f"[SEED] Đã nạp 3 review test (batch_id='{batch_id}') vào Bronze & Silver.")
 
 
-def cmd_revert(dsn: str, snap_path: Path, batch_id: str, prediction_set_id: str | None) -> None:
+SCHEDULER_LOCK_KEY = 987654321  # = demo_scheduler.LOCK_KEY: không xoá khi scheduler đang chạy một lượt
+
+
+def cmd_revert(dsn: str, snap_path: Path, batch_id: str, prediction_set_id: str | None, dry_run: bool = False) -> None:
+    """Xoá đúng các review của batch demo (theo review_key), không xoá theo "id > snapshot".
+
+    Xoá theo id dễ xoá nhầm: review/revision thật vào sau lúc snapshot (replay, Gold rebuild tạo revision mới cho
+    review cũ) cũng có id lớn hơn. --batch-id nhận mẫu LIKE, ví dụ 'prod_replay_%' cho các batch replay.
+    Snapshot chỉ còn dùng để đối soát sau khi xoá và dọn dim_product/pipeline_run mồ côi.
+    """
     if not snap_path.exists():
         sys.exit(f"Không tìm thấy file snapshot: {snap_path}. Hãy chạy 'snapshot' trước.")
     snap = json.loads(snap_path.read_text(encoding="utf-8"))
@@ -110,24 +125,48 @@ def cmd_revert(dsn: str, snap_path: Path, batch_id: str, prediction_set_id: str 
     with psycopg.connect(dsn) as conn:
         ps_id = sync_mod.get_active_prediction_set(conn, prediction_set_id)
 
-        # 1. Xóa dữ liệu test ở ABSA, Operational, Silver, Bronze
+        # 1. Xóa dữ liệu test ở ABSA, Operational, Silver, Bronze: 1 transaction, theo review_key của batch demo
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM public.absa_aspect WHERE prediction_id > %s", (snap["max_prediction_id"],))
+            cur.execute("SELECT pg_try_advisory_xact_lock(%s)", (SCHEDULER_LOCK_KEY,))
+            if not cur.fetchone()[0]:
+                sys.exit("demo_scheduler đang chạy một lượt (giữ lock): dừng scheduler rồi chạy lại revert.")
+            cur.execute(
+                """
+                SELECT review_key FROM public.silver_reviews_clean WHERE batch_id LIKE %(b)s
+                UNION SELECT review_key FROM public.silver_reviews_filtered WHERE batch_id LIKE %(b)s
+                """,
+                {"b": batch_id},
+            )
+            keys = [r[0] for r in cur.fetchall()]
+            cur.execute("SELECT review_id FROM public.review WHERE review_key = ANY(%s)", (keys,))
+            review_ids = [r[0] for r in cur.fetchall()]
+            cur.execute(
+                "SELECT p.prediction_id FROM public.absa_prediction p JOIN public.review_revision rr"
+                " ON rr.revision_id = p.revision_id WHERE rr.review_id = ANY(%s)",
+                (review_ids,),
+            )
+            pred_ids = [r[0] for r in cur.fetchall()]
+            cur.execute("DELETE FROM public.absa_aspect WHERE prediction_id = ANY(%s)", (pred_ids,))
             d_asp = cur.rowcount
-            cur.execute("DELETE FROM public.absa_prediction WHERE prediction_id > %s", (snap["max_prediction_id"],))
+            cur.execute("DELETE FROM public.absa_prediction WHERE prediction_id = ANY(%s)", (pred_ids,))
             d_pred = cur.rowcount
-            cur.execute("UPDATE public.review SET current_revision_id = NULL WHERE review_id > %s", (snap["max_review_id"],))
-            cur.execute("DELETE FROM public.review_revision WHERE revision_id > %s", (snap["max_revision_id"],))
+            cur.execute("UPDATE public.review SET current_revision_id = NULL WHERE review_id = ANY(%s)", (review_ids,))
+            cur.execute("DELETE FROM public.review_revision WHERE review_id = ANY(%s)", (review_ids,))
             d_rr = cur.rowcount
-            cur.execute("DELETE FROM public.review WHERE review_id > %s", (snap["max_review_id"],))
+            cur.execute("DELETE FROM public.review WHERE review_id = ANY(%s)", (review_ids,))
             d_rev = cur.rowcount
-            cur.execute("DELETE FROM public.silver_reviews_clean WHERE batch_id = %s", (batch_id,))
+            cur.execute("DELETE FROM public.silver_reviews_clean WHERE batch_id LIKE %s", (batch_id,))
             d_sil = cur.rowcount
-            cur.execute("DELETE FROM public.silver_reviews_filtered WHERE batch_id = %s", (batch_id,))
-            cur.execute("DELETE FROM de_lakehouse.bronze_raw_reviews WHERE batch_id = %s", (batch_id,))
+            cur.execute("DELETE FROM public.silver_reviews_filtered WHERE batch_id LIKE %s", (batch_id,))
+            cur.execute("DELETE FROM de_lakehouse.bronze_raw_reviews WHERE batch_id LIKE %s", (batch_id,))
             d_brz = cur.rowcount
+        summary = f"bronze={d_brz}, silver={d_sil}, review={d_rev}, revision={d_rr}, absa={d_pred}, aspect={d_asp}"
+        if dry_run:
+            conn.rollback()
+            print(f"[DRY-RUN] Sẽ xoá (batch_id LIKE '{batch_id}', {len(keys)} review_key) -> {summary}. Chưa ghi gì.")
+            return
         conn.commit()
-        print(f"[REVERT 1/3] Đã xóa test -> bronze={d_brz}, silver={d_sil}, review={d_rev}, revision={d_rr}, absa={d_pred}, aspect={d_asp}")
+        print(f"[REVERT 1/3] Đã xóa test (batch_id LIKE '{batch_id}', {len(keys)} review_key) -> {summary}")
 
         # 2. Rebuild Gold để chuyển toàn bộ khóa ngoại (product_id, run_id) về dữ liệu chuẩn
         stats = sync_mod.build_and_publish_gold(conn, ps_id)
@@ -184,7 +223,8 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("snapshot", help="Chụp mốc chuẩn trước khi chạy demo.")
     sub.add_parser("seed-test", help="Nạp 3 review mẫu vào Bronze & Silver để test.")
-    sub.add_parser("revert", help="Xóa dữ liệu test ở cả 3 tầng và dựng lại Gold.")
+    p_rev = sub.add_parser("revert", help="Xóa dữ liệu test ở cả 3 tầng và dựng lại Gold.")
+    p_rev.add_argument("--dry-run", action="store_true", help="Chỉ đếm số dòng sẽ xoá, rollback, không dựng lại Gold.")
     args = p.parse_args()
 
     if not args.pg_dsn:
@@ -195,7 +235,7 @@ def main() -> None:
     elif args.cmd == "seed-test":
         cmd_seed_test(args.pg_dsn, args.batch_id)
     elif args.cmd == "revert":
-        cmd_revert(args.pg_dsn, args.snapshot_file, args.batch_id, args.prediction_set_id)
+        cmd_revert(args.pg_dsn, args.snapshot_file, args.batch_id, args.prediction_set_id, args.dry_run)
 
 
 if __name__ == "__main__":

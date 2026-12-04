@@ -43,10 +43,12 @@ def get_active_prediction_set(conn: psycopg.Connection, explicit_id: str | None)
 
 SILVER_TABLE = "public.silver_reviews_clean"
 STAGE_TABLE = "pg_temp.silver_reviews_stage"
+DELTA_TABLE = "pg_temp.silver_live_delta"
+SYNC_MODES = ("backfill", "replay")
 # Silver columns the sync below reads; only these are copied when Silver lives in another database.
 STAGE_COLUMNS = (
     "review_key", "event_id", "product_key", "parent_asin", "category_id", "product_title",
-    "rating", "review_text_clean", "full_text_for_nlp", "review_created_at", "fetched_at",
+    "rating", "review_text_clean", "full_text_for_nlp", "review_created_at", "fetched_at", "ingest_mode",
 )
 
 # Alert = việc cần làm cho người bán. Ngưỡng đếm theo LƯỢT NHẮC aspect trong kỳ (alert.support_n).
@@ -74,13 +76,14 @@ ACTION_BY_ASPECT = {  # đủ 22 aspect của taxonomy_v2
 }
 
 
-def stage_silver_from(silver_dsn: str, conn: psycopg.Connection) -> int:
+def stage_silver_from(silver_dsn: str, conn: psycopg.Connection, only_live: bool = False) -> int:
     """Stream Silver from the DE database (local Docker) into a temp table on the target (Supabase).
 
     Bronze/Silver (~300 MB for the full dataset) stay out of the serving database, whose free plan caps at 500 MB.
     The temp table lives only for this connection and is dropped after the sync commits.
     """
     cols = ", ".join(STAGE_COLUMNS)
+    where = " WHERE ingest_mode = 'live'" if only_live else ""  # replay: chỉ chép dòng live
     with conn.cursor() as cur:
         cur.execute(f"DROP TABLE IF EXISTS {STAGE_TABLE}")
         cur.execute(
@@ -88,14 +91,14 @@ def stage_silver_from(silver_dsn: str, conn: psycopg.Connection) -> int:
             CREATE TEMP TABLE silver_reviews_stage (
                 review_key TEXT NOT NULL, event_id TEXT, product_key TEXT NOT NULL, parent_asin TEXT NOT NULL,
                 category_id TEXT NOT NULL, product_title TEXT, rating INTEGER, review_text_clean TEXT,
-                full_text_for_nlp TEXT, review_created_at TIMESTAMPTZ, fetched_at TIMESTAMPTZ
+                full_text_for_nlp TEXT, review_created_at TIMESTAMPTZ, fetched_at TIMESTAMPTZ, ingest_mode TEXT
             )
             """
         )
         with (
             psycopg.connect(silver_dsn) as src,
             src.cursor() as src_cur,
-            src_cur.copy(f"COPY (SELECT {cols} FROM {SILVER_TABLE}) TO STDOUT") as out,
+            src_cur.copy(f"COPY (SELECT {cols} FROM {SILVER_TABLE}{where}) TO STDOUT") as out,
             cur.copy(f"COPY {STAGE_TABLE} ({cols}) FROM STDIN") as inp,
         ):
             for chunk in out:
@@ -106,13 +109,42 @@ def stage_silver_from(silver_dsn: str, conn: psycopg.Connection) -> int:
 
 
 def sync_silver_to_public_operational(
-    conn: psycopg.Connection, replace_business_tables: bool, silver_table: str = SILVER_TABLE
+    conn: psycopg.Connection, replace_business_tables: bool, silver_table: str = SILVER_TABLE, mode: str = "backfill"
 ) -> tuple[int, int]:
     """Upsert Silver (silver_table) into public.dim_product, public.review, public.review_revision.
 
     Rows whose values did not change are left untouched, so re-running does not rewrite (and bloat) the tables.
+
+    mode="backfill": đọc toàn bộ Silver (~156k dòng, ~3 phút trên Neon), cập nhật cả sản phẩm cũ.
+    mode="replay": chỉ các dòng Silver ingest_mode='live' (batch replay/live) chưa có revision hiện hành khớp text,
+    thường vài dòng -> vài giây. Sản phẩm đã có giữ nguyên (chỉ thêm sản phẩm mới), revision ghi ingest_mode='live'.
     """
+    if mode not in SYNC_MODES:
+        raise ValueError(f"mode phải là một trong {SYNC_MODES}")
+    replay = mode == "replay"
+    if replay and replace_business_tables:
+        raise ValueError("--replace-seed chỉ dùng với mode backfill")
     with conn.cursor() as cur:
+        if replay:
+            cur.execute(f"DROP TABLE IF EXISTS {DELTA_TABLE}")
+            cur.execute(
+                f"""
+                CREATE TEMP TABLE silver_live_delta ON COMMIT DROP AS
+                SELECT s.*
+                FROM {silver_table} s
+                WHERE s.ingest_mode = 'live'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM public.review r
+                      JOIN public.review_revision rr ON rr.revision_id = r.current_revision_id
+                      WHERE r.review_key = s.review_key
+                        AND rr.content_hash = md5(COALESCE(NULLIF(TRIM(s.full_text_for_nlp), ''),
+                                                           NULLIF(TRIM(s.review_text_clean), ''), ''))
+                  )
+                """
+            )
+            print(f"[SYNC replay] {cur.rowcount:,} dòng Silver live mới/đổi text")
+            silver_table = DELTA_TABLE
         if replace_business_tables:
             cur.execute(
                 """
@@ -129,7 +161,14 @@ def sync_silver_to_public_operational(
                 """
             )
 
-        # 1. Upsert dim_product (choose dominant category_id per parent_asin to keep product-category 1:1)
+        # 1. Upsert dim_product (choose dominant category_id per parent_asin to keep product-category 1:1).
+        #    Replay chỉ thấy vài review nên không được đếm lại category chiếm đa số: chỉ thêm sản phẩm mới.
+        product_conflict = "DO NOTHING" if replay else """DO UPDATE SET
+                category_id = EXCLUDED.category_id,
+                product_name = EXCLUDED.product_name,
+                sku = EXCLUDED.sku
+            WHERE (public.dim_product.category_id, public.dim_product.product_name, public.dim_product.sku)
+                IS DISTINCT FROM (EXCLUDED.category_id, EXCLUDED.product_name, EXCLUDED.sku)"""
         cur.execute(
             f"""
             WITH prod_ranked AS (
@@ -147,12 +186,7 @@ def sync_silver_to_public_operational(
             SELECT product_key, category_id, product_name, parent_asin
             FROM prod_ranked
             WHERE rn = 1
-            ON CONFLICT (product_key) DO UPDATE SET
-                category_id = EXCLUDED.category_id,
-                product_name = EXCLUDED.product_name,
-                sku = EXCLUDED.sku
-            WHERE (public.dim_product.category_id, public.dim_product.product_name, public.dim_product.sku)
-                IS DISTINCT FROM (EXCLUDED.category_id, EXCLUDED.product_name, EXCLUDED.sku);
+            ON CONFLICT (product_key) {product_conflict};
             """
         )
 
@@ -182,6 +216,7 @@ def sync_silver_to_public_operational(
         )
 
         # 3. Upsert review_revision (has_text is GENERATED ALWAYS - never insert it)
+        mode_label = "live" if replay else "backfill"
         cur.execute(
             f"""
             INSERT INTO public.review_revision (
@@ -193,7 +228,7 @@ def sync_silver_to_public_operational(
                 COALESCE(NULLIF(TRIM(s.full_text_for_nlp), ''), NULLIF(TRIM(s.review_text_clean), '')),
                 CASE WHEN s.rating BETWEEN 1 AND 5 THEN s.rating::smallint ELSE NULL END,
                 COALESCE(s.fetched_at, s.review_created_at, now()),
-                'backfill',
+                '{mode_label}',
                 s.event_id
             FROM {silver_table} s
             JOIN public.review r ON r.review_key = s.review_key
@@ -223,6 +258,30 @@ def sync_silver_to_public_operational(
 
     conn.commit()
     return n_prod, n_rev
+
+
+def gold_is_stale(conn: psycopg.Connection, prediction_set_id: str) -> bool:
+    """True nếu có review/revision/kết quả AI mới hơn lần build Gold thành công gần nhất (replay: bỏ qua lượt rảnh).
+
+    Không thấy được việc xoá dữ liệu: demo_revert tự build lại Gold sau khi xoá.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                (SELECT MAX(started_at) FROM public.pipeline_run
+                  WHERE job_name = 'de_gold_publish_pg' AND status = 'success' AND note LIKE %s) AS last_gold,
+                GREATEST(
+                    (SELECT MAX(updated_at) FROM public.review),
+                    (SELECT MAX(ingested_at) FROM public.review_revision),
+                    (SELECT MAX(stored_at) FROM public.absa_prediction WHERE prediction_set_id = %s)
+                ) AS last_change
+            """,
+            (f"ps={prediction_set_id};%", prediction_set_id),
+        )
+        last_gold, last_change = cur.fetchone()
+    conn.commit()
+    return last_gold is None or (last_change is not None and last_change >= last_gold)
 
 
 def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> dict[str, int]:
@@ -444,13 +503,15 @@ def build_and_publish_gold(conn: psycopg.Connection, prediction_set_id: str) -> 
                     %s,
                     %s
                 FROM agg a
+                -- So khớp NULL bằng COALESCE thay vì IS NOT DISTINCT FROM: Postgres không hash join được
+                -- IS NOT DISTINCT FROM -> so từng cặp dòng (~3 phút trên Neon); COALESCE -> hash join (~6 giây).
                 JOIN public.mart_review_window b
                     ON b.prediction_set_id = %s
                    AND b.window_type = a.window_type
-                   AND b.window_start IS NOT DISTINCT FROM a.window_start
+                   AND COALESCE(b.window_start, '-infinity'::date) = COALESCE(a.window_start, '-infinity'::date)
                    AND b.scope = a.scope
-                   AND b.category_id IS NOT DISTINCT FROM a.category_id
-                   AND b.product_id IS NOT DISTINCT FROM a.product_id;
+                   AND COALESCE(b.category_id, '') = COALESCE(a.category_id, '')
+                   AND COALESCE(b.product_id, -1) = COALESCE(a.product_id, -1);
                 """,
                 (
                     prediction_set_id,
@@ -621,6 +682,12 @@ def main() -> None:
         "Local dev databases only; never on the shared Supabase database.",
     )
     parser.add_argument(
+        "--mode",
+        choices=SYNC_MODES,
+        default="backfill",
+        help="backfill: đồng bộ toàn bộ Silver (mặc định). replay: chỉ review live/replay mới -> nhanh, dùng cho demo.",
+    )
+    parser.add_argument(
         "--gold-only",
         action="store_true",
         help="Skip Silver->public sync and only recompute Gold marts (useful after Role 3 loads ABSA).",
@@ -632,10 +699,10 @@ def main() -> None:
         if not args.gold_only:
             silver_table = SILVER_TABLE
             if args.silver_dsn and args.silver_dsn != args.pg_dsn:
-                n_stage = stage_silver_from(args.silver_dsn, conn)
+                n_stage = stage_silver_from(args.silver_dsn, conn, args.mode == "replay")
                 silver_table = STAGE_TABLE
                 print(f"[STAGE] copied {n_stage} Silver rows from --silver-dsn into a temp table")
-            n_prod, n_rev = sync_silver_to_public_operational(conn, args.replace_seed, silver_table)
+            n_prod, n_rev = sync_silver_to_public_operational(conn, args.replace_seed, silver_table, args.mode)
             if silver_table == STAGE_TABLE:
                 with conn.cursor() as cur:
                     cur.execute(f"DROP TABLE IF EXISTS {STAGE_TABLE}")
