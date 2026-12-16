@@ -48,6 +48,8 @@ API trả `GOLD_NOT_READY` cho trang tổng quan khi chưa có Gold của predic
 
 ## 1. Kiến trúc
 
+<img width="2560" height="1491" alt="kien truc he thong" src="https://github.com/user-attachments/assets/7eac3f76-98fa-4ee4-96cb-1c28954a2350" />
+
 ```mermaid
 flowchart LR
     subgraph R1["R1 · Data Ingestion"]
