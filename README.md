@@ -55,48 +55,6 @@ API trả `GOLD_NOT_READY` cho trang tổng quan khi chưa có Gold của predic
 
 <img width="2560" height="1491" alt="kien truc he thong" src="https://github.com/user-attachments/assets/7eac3f76-98fa-4ee4-96cb-1c28954a2350" />
 
-```mermaid
-flowchart LR
-    subgraph R1["R1 · Data Ingestion"]
-        COL["Collector / Importer"]
-        ROUTER["Router live / backfill"]
-        SINK["pg-sink"]
-    end
-    subgraph KAFKA["Kafka (KRaft)"]
-        RAW[["reviews.raw.v1"]]
-        LIVE[["absa.requests.live.v1"]]
-        BULK[["absa.requests.bulk.v1"]]
-        RES[["absa.results.v1"]]
-        DLQ[["pipeline.dlq.v1"]]
-    end
-    subgraph R3["R3 · AI Model"]
-        WORKER["AI worker<br/>Qwen ~2B · llama.cpp"]
-    end
-    subgraph PG["PostgreSQL"]
-        OLTP[("review · revision<br/>absa_prediction")]
-        GOLD[("Gold mart<br/>mart_* · alert")]
-    end
-    subgraph R2["R2 · Data Engineering"]
-        SPARK["Spark batch<br/>Bronze → Silver → Gold"]
-        POLARS["Polars oracle"]
-    end
-    subgraph R4["R4 · Web App & BI"]
-        API["FastAPI /api/v1"]
-        WEB["Dashboard<br/>React · ECharts"]
-    end
-
-    COL --> RAW --> SINK --> OLTP
-    RAW --> ROUTER
-    ROUTER --> LIVE --> WORKER
-    ROUTER --> BULK --> WORKER
-    WORKER --> RES --> SINK
-    WORKER -.->|lỗi sau retry| DLQ
-    OLTP -->|review + kết quả AI| SPARK --> GOLD
-    POLARS -.->|đối chiếu KPI| SPARK
-    OLTP --> API
-    GOLD --> API --> WEB
-```
-
 Nguyên tắc xuyên suốt:
 
 - **Review mới và kết quả AI vào database qua Kafka.** Riêng dữ liệu lịch sử (bộ CSV) do R2 nạp thẳng bằng script
