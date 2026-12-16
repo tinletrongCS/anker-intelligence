@@ -1,9 +1,12 @@
 # Anker Seller Intelligence
+<img width="1899" height="905" alt="img1" src="https://github.com/user-attachments/assets/c36f26f4-5904-4dab-9c03-ed523bb7d05a" />
 
 Hệ thống phân tích đánh giá sản phẩm theo khía cạnh (Aspect-Based Sentiment Analysis, ABSA) cho người bán phụ kiện
 sạc. Hệ thống thu review, dùng mô hình ngôn ngữ nhỏ để xác định khía cạnh được nhắc tới (tốc độ sạc, nhiệt độ,
 độ bền, độ vừa của ốp…) và cảm xúc của từng khía cạnh, rồi tổng hợp thành KPI và cảnh báo trên dashboard để người bán
 biết sản phẩm nào đang bị phàn nàn, vì lý do gì.
+
+<img width="1889" height="904" alt="danh gia" src="https://github.com/user-attachments/assets/87d1106f-d282-4b2c-be8a-795640e8bfb1" />
 
 Bài tập lớn môn **CO4033 – Phân tích dữ liệu lớn và Trí tuệ kinh doanh**, học kỳ 261.
 
