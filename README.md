@@ -25,6 +25,8 @@ DE dùng cùng ánh xạ trước khi tính Gold, kể cả dòng tổng `scope=
 đối soát lại sau phân loại. Migration [004_taxonomy_v2.sql](database/migrations/004_taxonomy_v2.sql) nạp 5 ngành,
 22 khía cạnh và 49 cặp áp dụng. DEV dùng cùng danh mục cho API, bộ lọc và dữ liệu demo.
 
+<img width="1556" height="777" alt="taxonomy" src="https://github.com/user-attachments/assets/a6a8f76c-c557-40f6-9e69-567538068c50" />
+
 **Chốt bàn giao DEV.** DI gửi bảng `parent_asin → category_id` cho sản phẩm Anker. AI trả
 `aspect_id` hợp lệ theo ngành, cảm xúc và trích đoạn bằng chứng, gắn `taxonomy_v2` cho prediction set.
 DE tính lại Gold và đối soát tổng theo cùng phạm vi trước khi kích hoạt bộ kết quả v2. Các sản phẩm
